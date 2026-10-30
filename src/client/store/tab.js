@@ -2,7 +2,7 @@
  * tabs related functions
  */
 
-import { isEqual } from 'lodash-es'
+import { debounce, isEqual } from 'lodash-es'
 import {
   splitConfig,
   statusMap,
@@ -469,6 +469,23 @@ export default Store => {
       Object.entries(parsed).filter(([key]) => !dangerousSessionFields.includes(key))
     )
     return window.store.addTab(safeTab)
+  }
+
+  Store.prototype.clickNextTab = debounce(function () {
+    window.store.clickBioTab(1)
+  }, 100)
+
+  Store.prototype.clickPrevTab = debounce(function () {
+    window.store.clickBioTab(-1)
+  }, 100)
+
+  Store.prototype.clickTabN = function (n) {
+    const { store } = window
+    const tab = store.tabs[n - 1]
+    if (!tab) {
+      return
+    }
+    store.clickTab(tab.id, tab.batch)
   }
 
   Store.prototype.clickBioTab = function (diff) {
