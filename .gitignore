@@ -141,3 +141,4 @@ ftp-root
 .lintcache
 .npmcache
 /data
+.idea/
