@@ -23,11 +23,13 @@ const {
   homepage
 } = packInfo
 
-const downloadMirrorList = Object.keys(updateMirrors)
+const downloadMirrorList = [
+  'github'
+]
 
 export default class Upgrade extends PureComponent {
   state = {
-    mirror: window.et.downloadUpgradeFromBrowser ? 'gh-proxy' : 'auto'
+    mirror: downloadMirrorList[0]
   }
 
   componentDidMount () {
@@ -283,19 +285,16 @@ export default class Upgrade extends PureComponent {
       )
     }
     return (
-      <Space.Compact>
-        {this.renderMirrorSelector()}
-        <Button
-          type='primary'
-          icon={<UpCircleOutlined />}
-          loading={checkingRemoteVersion}
-          disabled={checkingRemoteVersion}
-          onClick={() => this.doUpgrade()}
-          className='mg1b'
-        >
-          {e('upgrade')}
-        </Button>
-      </Space.Compact>
+      <Button
+        type='primary'
+        icon={<UpCircleOutlined />}
+        loading={checkingRemoteVersion}
+        disabled={checkingRemoteVersion}
+        onClick={() => this.doUpgrade()}
+        className='mg1b'
+      >
+        {e('upgrade')}
+      </Button>
     )
   }
 
