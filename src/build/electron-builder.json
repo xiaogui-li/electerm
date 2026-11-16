@@ -18,6 +18,7 @@
     "node_modules/node-pty/build/Release/**",
     "node_modules/robotjs/prebuilds/**"
   ],
+  "afterPack": "./src/build/bin/after-pack.js",
   "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
   "win": {
     "target": [
