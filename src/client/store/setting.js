@@ -62,6 +62,15 @@ export default Store => {
     delete window.openTabBatch
   }
 
+  /**
+   * Open a bookmark as a new tab.
+   * @author xiaogui
+   * @since 2026-12-17 08:50:00
+   * @param {string} id the bookmark id
+   * @param {string} batch batch id for grouped tab restore
+   * @param {boolean} sshSftpSplitView split view flag
+   * @returns {string} tab id, or empty string when the bookmark no longer exists
+   */
   Store.prototype.onSelectBookmark = function (id, batch, sshSftpSplitView) {
     const { store } = window
     const bookmarks = store.bookmarks
@@ -69,7 +78,9 @@ export default Store => {
       bookmarks.find(it => it.id === id)
     )
     if (!item) {
-      return
+      // the bookmark may have been deleted meanwhile. report the failure so
+      // the caller can warn and fall back, instead of silently doing nothing
+      return ''
     }
     const tabId = store.addTab({
       ...item,

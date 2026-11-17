@@ -94,15 +94,18 @@ export default function commonGroups ({ config, store, save }) {
           hidden: config.restoreSessionOnStart,
           wide: true,
           render: props => (
-            <StartSession
-              {...{
-                bookmarks: store.bookmarks,
-                bookmarkGroups: store.bookmarkGroups,
-                workspaces: store.workspaces,
-                onStartSessions: props.value
-              }}
-              onChangeStartSessions={v => props.onChange(v ?? [])}
-            />
+            <div>
+              <StartSession
+                {...{
+                  bookmarks: store.bookmarks,
+                  bookmarkGroups: store.bookmarkGroups,
+                  workspaces: store.workspaces,
+                  onStartSessions: props.value
+                }}
+                onChangeStartSessions={v => props.onChange(v ?? [])}
+              />
+              <div className='setting-desc pd1t'>{e('onStartBookmarksDesc')}</div>
+            </div>
           )
         },
         { key: 'initDefaultTabOnStart', hidden: config.restoreSessionOnStart },
