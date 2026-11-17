@@ -8,15 +8,13 @@ const {
 } = require('electron')
 const log = require('../common/log')
 const constants = require('../common/runtime-constants')
+const { getScreenSize } = require('./window-control')
 const globalState = require('./glob-state')
 const { transferKeys } = require('../common/constants')
 const os = require('os')
 const {
   isTest
 } = require('../common/app-props')
-const {
-  getScreenSize
-} = require('./window-control')
 const _ = require('./lodash.js')
 const { requiresPassword } = require('./auth')
 const { getStorageKey } = require('./storage-key')
