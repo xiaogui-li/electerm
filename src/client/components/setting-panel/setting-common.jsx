@@ -108,7 +108,12 @@ export default function commonGroups ({ config, store, save }) {
             </div>
           )
         },
-        { key: 'initDefaultTabOnStart', hidden: config.restoreSessionOnStart },
+        {
+          key: 'startWithDefaultTab',
+          hidden: config.restoreSessionOnStart,
+          label: <>{e('startWithDefaultTab')} <span className='setting-desc'>{e('startWithDefaultTabDesc')}</span></>,
+          wide: true
+        },
         'checkUpdateOnStart', 'allowMultiInstance', 'confirmBeforeExit'
       ]
     },
