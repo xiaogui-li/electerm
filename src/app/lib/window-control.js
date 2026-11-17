@@ -64,6 +64,23 @@ exports.unmaximize = () => {
   win.setBounds(oldRectangle)
 }
 
+/**
+ * Remember whether the window was maximized, so the next launch can open it
+ * the same way.
+ *
+ * Only the main process may write this: the renderer has to guess the state
+ * from the window size, and on Windows a maximized window's bounds do not
+ * match the work area (the invisible resize border makes them larger), so
+ * the guess is wrong exactly when it matters.
+ *
+ * @author xiaogui
+ * @since 2026-11-17 15:38:24
+ * @param {boolean} maximized
+ */
+exports.setWindowMaximized = (maximized) => {
+  lastStateManager.set('windowState', { maximized: !!maximized })
+}
+
 // macOS only. After switching between apps in native fullscreen, the Spaces
 // transition can leave the window frame itself stuck at an intermediate
 // (about half height) size — no resize event follows, and the terminal keeps
@@ -94,6 +111,7 @@ exports.getWindowSize = async () => {
 exports.getWindowSizeDep = async () => {
   const windowSizeLastState = await lastStateManager.get('windowSize')
   const windowPosLastState = windowSizeLastState?.normalBounds || await lastStateManager.get('windowPos')
+  const windowState = await lastStateManager.get('windowState')
   const { screen } = require('electron')
   const bounds = restoreWindowBounds({
     screen,
@@ -103,9 +121,13 @@ exports.getWindowSizeDep = async () => {
     minWindowWidth,
     minWindowHeight
   })
-  // Older records inferred isMaximized from the work area and have no normal bounds.
-  const maximized = isWin && !isDev && !!windowSizeLastState?.normalBounds &&
-    windowSizeLastState.isMaximized === true
+  // The main process records the maximized flag in `windowState` (native
+  // isMaximized, reliable on Windows). Older records inferred it from the work
+  // area and kept it in `windowSize`.
+  const maximized = typeof windowState?.maximized === 'boolean'
+    ? windowState.maximized
+    : !!(isWin && !isDev && !!windowSizeLastState?.normalBounds &&
+      windowSizeLastState.isMaximized === true)
   return { ...bounds, maximized }
 }
 
@@ -140,6 +162,26 @@ exports.trackWindowsWindowState = (win, screen) => {
   })
 }
 
+/**
+ * Whether the window geometry may be stored right now.
+ *
+ * A maximized window reports the size of the screen, not the size the user
+ * picked, and sits at the corner of its display rather than where the user
+ * put it. Storing that would make the next launch open a screen-filling
+ * window that can no longer be restored to a normal size.
+ *
+ * @author xiaogui
+ * @since 2026-11-17 15:58:27
+ * @returns {boolean}
+ */
+exports.canSaveWindowGeometry = () => {
+  const win = globalState.get('win')
+  return !(win && win.isMaximized())
+}
+
 exports.setWindowPos = (pos) => {
+  if (!exports.canSaveWindowGeometry()) {
+    return
+  }
   lastStateManager.set('windowPos', pos)
 }
