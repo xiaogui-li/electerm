@@ -6,6 +6,7 @@ import '../css/mobile.styl'
 import '../common/pre'
 import { installDesktopCommon } from './desktop-common.js'
 import { installSessionPort } from './session-port.js'
+import { applyLocalePatch } from '../common/locale-patch'
 
 installSessionPort(window)
 installDesktopCommon(window)
@@ -45,12 +46,19 @@ async function load () {
   }
   let { language, lang } = window.pre.runSync('getLocale')
   window.initLanguage = language
+  // fork-only texts are overlaid onto the active dictionary so window.translate
+  // resolves them without touching the upstream language pack
+  const patchLocale = ({ language: id, lang: dict }) => {
+    return applyLocalePatch({ [id]: { lang: dict } })[id].lang
+  }
+  lang = patchLocale({ language, lang })
   // Settings can change before a reload. Keep just the current dictionary
   // and only cross IPC when the requested language changes.
   window.getLang = (id = window.store?._config.language || window.initLanguage) => {
     if (id !== language) {
-      lang = window.pre.runSync('getLocale', id).lang
-      language = id
+      const next = window.pre.runSync('getLocale', id)
+      language = next.language
+      lang = patchLocale(next)
     }
     return lang
   }
