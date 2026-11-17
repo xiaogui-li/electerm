@@ -6,6 +6,7 @@ import '../css/mobile.styl'
 import '../common/pre'
 import { installDesktopCommon } from './desktop-common.js'
 import { installSessionPort } from './session-port.js'
+import { applyLocalePatch } from '../common/locale-patch'
 
 installSessionPort(window)
 installDesktopCommon(window)
@@ -50,7 +51,9 @@ async function load () {
     document.body.appendChild(rcs)
   }
   const initLocale = window.pre.runSync('getInitLocale') || {}
-  window.langMap = initLocale.langMap
+  // fork-only texts are overlaid onto the upstream language map, so that
+  // window.translate can resolve them without a new npm language pack
+  window.langMap = applyLocalePatch(initLocale.langMap)
   window.initLanguage = initLocale.language
   // Plain property access instead of lodash `get`: importing lodash-es put six
   // extra chunks in front of this file, and an ES module cannot execute until
