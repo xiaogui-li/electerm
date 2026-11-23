@@ -585,6 +585,46 @@ export default class AttachAddonCustom {
     return start === -1 ? null : { start, lastEnd, hasCwd }
   }
 
+  /**
+   * Index of the first shell integration sequence, OSC 633 or 1337.
+   *
+   * Kept as the shared detector for callers that only need to know whether a
+   * chunk carries a shell integration introducer; the frame parser above
+   * remains authoritative for confirmation because it checks completeness.
+   *
+   * @author xiaogui
+   * @since 2026-12-17 10:05:00
+   * @param {string} str - Chunk to inspect
+   * @returns {number} Index of the earliest sequence, or -1
+   */
+  indexOfShellIntegration = (str) => {
+    const osc633 = str.indexOf(OSC633_PREFIX)
+    const osc1337 = str.indexOf(ESC + ']1337;')
+    if (osc633 === -1) return osc1337
+    if (osc1337 === -1) return osc633
+    return Math.min(osc633, osc1337)
+  }
+
+  /**
+   * Where an unfinished escape sequence starts in a chunk, or -1.
+   *
+   * A shell integration sequence can be split across two chunks: the first
+   * ends in the middle of `ESC ] 633 ; P ; Cwd=/...` and the second carries
+   * the rest. Keeping the tail lets the next chunk be inspected whole.
+   *
+   * @author xiaogui
+   * @since 2026-12-17 10:08:00
+   * @param {string} str - Chunk to inspect
+   * @returns {number} Index of the incomplete sequence, or -1
+   */
+  findIncompleteSequenceStart = (str) => {
+    const idx = str.lastIndexOf(ESC)
+    if (idx === -1) return -1
+    const rest = str.slice(idx)
+    if (rest.includes('\x07') || rest.includes(ESC + '\\')) return -1
+    return idx
+  }
+
   // The tail of `buf` that may be the beginning of an OSC 633 frame whose
   // rest has not arrived yet: an unterminated prefix, or a proper prefix of
   // the prefix itself (the chunk ended mid-`ESC]633;`). Carried into the next
