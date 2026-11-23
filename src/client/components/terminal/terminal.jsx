@@ -108,7 +108,32 @@ class Term extends Component {
     refs.add(this.id, this)
     this.currentInput = ''
     // Owns the shell integration injection + cd + runScripts sequence.
-    this.startupQueue = new StartupQueue(this, { detectRemoteShell, hasStartupPrompt, warn: message.warning })
+    this.startupQueue = new StartupQueue(this, {
+      detectRemoteShell,
+      hasStartupPrompt,
+      warn: message.warning,
+      onInjectionFailed: () => this.onShellIntegrationFailed()
+    })
+  }
+
+  /**
+   * The shell integration did not happen at all.
+   *
+   * The follow feature needs the shell to report its working directory, and
+   * that only works when the integration was injected. When it was not, the
+   * file manager would just sit in the home directory with no hint at all -
+   * so the check that says "the follow feature does not work" is scheduled
+   * as well.
+   *
+   * @author xiaogui
+   * @since 2026-12-17 09:40:00
+   */
+  onShellIntegrationFailed = () => {
+    if (!this.props.sftpPathFollowSsh) {
+      return
+    }
+    this.sftpFollowCheckPostpones = 0
+    this.scheduleSftpFollowCheck()
   }
 
   domRef = createRef()
