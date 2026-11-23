@@ -26,6 +26,19 @@ import { getPowerShellIntegrationScript } from '../../common/powershell-integrat
 /**
  * Get inline shell integration command for bash (one-liner format)
  * Properly formatted for semicolon joining
+ *
+ * The functions are exported with `export -f` so that a nested shell
+ * inherits them. A server profile that exports PROMPT_COMMAND passes that
+ * variable down to every child shell, but shell functions are never
+ * inherited - the child would then run a PROMPT_COMMAND calling
+ * `__e_cmd` and `__iterm_current_dir` that it does not have: "command not
+ * found" before every prompt, and no OSC 633 at all, so the SFTP follow
+ * silently stops there. With the functions exported, the inherited
+ * PROMPT_COMMAND keeps working in the nested shell.
+ *
+ * @author xiaogui
+ * @since 2026-11-23 11:21:10
+ * @returns {string} The one-liner integration command
  */
 function getBashInlineIntegration () {
   // Each statement is complete and can be joined with semicolons.
@@ -54,6 +67,8 @@ function getBashInlineIntegration () {
     'fi',
     'fi',
     'export ELECTERM_SHELL_INTEGRATION=1',
+    // hand the functions down to nested shells - see the note above
+    'export -f __e_esc __e_pre __e_cmd',
     // Arm command tracking after the installer's last command.
     'trap \'__e_pre\' DEBUG',
     'fi',
