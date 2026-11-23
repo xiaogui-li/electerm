@@ -271,6 +271,9 @@ describe('startup queue', () => {
     queue.runInitScript()
     await tick()
 
+    // The integration script and the script. The confirmed OSC 633 Cwd frame
+    // proves the hook is live, so no extra Enter is needed here; a repeated
+    // request below asks for a fresh prompt instead.
     assert.equal(addon.sent.length, 2)
     assert.match(addon.sent[0], /ELECTERM_SHELL_INTEGRATION/)
     assert.equal(addon.sent[1], 'ls\r')
