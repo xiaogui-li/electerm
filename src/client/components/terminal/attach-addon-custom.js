@@ -268,6 +268,12 @@ export default class AttachAddonCustom {
     this._startupOutput = ''
     // Partial OSC 633 frame carried across chunks while suppression is active.
     this._osc633Carry = ''
+    // Tail of an escape sequence that was cut off by a chunk boundary
+    // while the output was suppressed; see findIncompleteSequenceStart.
+    this._suppressTail = ''
+    // Whether the report that ends a suppression window is written with a
+    // leading newline; see startOutputSuppression.
+    this._suppressLeadingNewline = true
     this.suppressTimeout = null
     this.onSuppressionEndCallback = null
     this.hasReceivedInitialData = false
@@ -562,7 +568,7 @@ export default class AttachAddonCustom {
     })
   }
 
-  startOutputSuppression = (timeout = 3000, onEnd = null, discardOnTimeout = false) => {
+  startOutputSuppression = (timeout = 3000, onEnd = null, discardOnTimeout = false, leadingNewline = true) => {
     if (this.disposed) {
       onEnd?.()
       return
@@ -583,6 +589,13 @@ export default class AttachAddonCustom {
     // its cwd, the integration's prompt repaint can replace it in place
     // instead of starting a second, identical prompt line.
     this._suppressionLine = this._readInputLine()
+    // A new window starts with no carry-over: the previous window's tail
+    // belongs to a sequence that was already dropped.
+    this._suppressTail = ''
+    // The injection window needs a leading newline so the fresh prompt starts
+    // on its own line; the keepalive window swallows a silent heartbeat and
+    // must not leave a blank line on every idle tick.
+    this._suppressLeadingNewline = leadingNewline
     this.onSuppressionEndCallback = onEnd
     this.suppressTimeout = setTimeout(() => {
       if (!discardOnTimeout) {
@@ -614,6 +627,8 @@ export default class AttachAddonCustom {
     const pending = this.suppressedData
     this.suppressedData = []
     this.suppressedChars = 0
+    // The next window decides for itself; see startOutputSuppression.
+    this._suppressLeadingNewline = true
     if (!discard && pending.length > 0 && this.term) {
       for (const data of pending) {
         this.writeToTerminalDirect(data)
@@ -863,6 +878,17 @@ export default class AttachAddonCustom {
    * ends in the middle of `ESC ] 633 ; P ; Cwd=/...` and the second carries
    * the rest. Keeping the tail lets the next chunk be inspected whole.
    *
+   * A sequence is finished when its terminator is there, and a terminator
+   * depends on the kind of sequence (ECMA-48):
+   *  - OSC (`ESC ]`) ends with BEL (`\x07`) or ST (`ESC \`)
+   *  - CSI (`ESC [`) ends with a final byte in the range 0x40-0x7e
+   *  - DCS/SOS/PM/APC (`ESC P/X/^/_`) end with ST
+   * Getting this wrong is not a cosmetic issue: a *complete* sequence that
+   * is mistaken for an unfinished one is held back as a carry-over and
+   * prepended to the next chunk, so it is written to the screen twice -
+   * and since the keepalive heartbeat writes `ESC [ K` on every idle
+   * tick, that produced a new prompt line every few seconds.
+   *
    * @author xiaogui
    * @since 2026-12-17 10:08:00
    * @param {string} str - Chunk to inspect
@@ -872,7 +898,24 @@ export default class AttachAddonCustom {
     const idx = str.lastIndexOf(ESC)
     if (idx === -1) return -1
     const rest = str.slice(idx)
-    if (rest.includes('\x07') || rest.includes(ESC + '\\')) return -1
+    // A terminated sequence needs no carry-over.
+    if (rest.includes('\x07') || rest.includes(ESC + '\\')) {
+      return -1
+    }
+    // CSI (`ESC [`) is finished by its final byte, which is in the range
+    // 0x40-0x7e (`@` to `~`). Parameter and intermediate bytes are below
+    // 0x40, so the first byte in that range closes the sequence.
+    // `ESC [ K` (erase in line) - what the keepalive heartbeat writes - is
+    // such a sequence and must not be carried over.
+    if (rest[1] === '[') {
+      for (let i = 2; i < rest.length; i++) {
+        const code = rest.charCodeAt(i)
+        if (code >= 0x40 && code <= 0x7e) {
+          return -1
+        }
+      }
+      return idx
+    }
     return idx
   }
 
@@ -1041,7 +1084,8 @@ export default class AttachAddonCustom {
         const current = this._readInputLine()
         const replaceLine = !!promptLine && !!current &&
           current.row === promptLine.row && current.text === promptLine.text
-        const visible = (replaceLine ? '\r\x1b[J' : '\r\n') + buf.slice(frame.start)
+        const leading = replaceLine ? '\r\x1b[J' : (this._suppressLeadingNewline ? '\r\n' : '')
+        const visible = leading + buf.slice(frame.start)
         // Still run the upstream step that updates Expect state from the visible prompt.
         this._readAuthPrompt(visible)
         this._enqueueWrite(visible)
@@ -1350,9 +1394,13 @@ export default class AttachAddonCustom {
       // resets the TMOUT alarm. The user has explicitly enabled keepalive and
       // accepts the side-effect of an occasional echoed newline / re-prompt.
       // Start output suppression to hide the echoed prompt.
+      //
+      // No leading newline for this window: the heartbeat draws nothing, and
+      // a newline in front of the shell integration report would leave a
+      // blank line on the screen every few seconds.
       const sock = this._socket
       if (sock && sock.readyState === 1 /* OPEN */) {
-        this.startOutputSuppression(500, null, true)
+        this.startOutputSuppression(500, null, true, false)
         sock.send(JSON.stringify({ action: 'keepalive' }))
       }
     }
