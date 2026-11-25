@@ -250,6 +250,10 @@ describe('Windows startup directory', () => {
     })
     assert.equal(sent.length, 2)
     assert.match(sent[0], /ELECTERM_SHELL_INTEGRATION/)
+    // Upstream writes the confirming OSC 633 frame back to the terminal, so
+    // no extra Enter is needed here to learn the shell's directory.
+    // Upstream's base64-encoded path is used here so a quote in the directory
+    // cannot break out of the PowerShell string literal.
     assert.equal(sent[1], expectedPowerShellCd('D:\\work') + '\r')
   })
 
