@@ -565,6 +565,12 @@ export class StartupQueue {
    * Put a shell integration injection at the head of the queue.
    * Inserting - instead of firing it off immediately - keeps it serialized
    * against anything still queued and guarantees a single drain loop.
+   *
+   * @author xiaogui
+   * @since 2026-11-25 11:08:38
+   * @param {boolean} sendEnter - Request a fresh prompt when enabling path
+   *   following after the injection already happened
+   * @returns {void}
    */
   enqueueShellIntegration = (sendEnter) => {
     this.queue.unshift({ type: 'shell_integration', sendEnter })
@@ -786,7 +792,10 @@ export class StartupQueue {
         return
       }
       // Request the cwd immediately when SFTP follow was toggled on.
-      if (item.sendEnter && this.shellInjected && !this.pausedForPassword &&
+      // injectShellIntegration already asked for a fresh prompt when it did
+      // the injection itself; only a later toggle needs one from here. Two
+      // Enters drew two consecutive prompts in the same session.
+      if (item.sendEnter && result !== true && this.shellInjected && !this.pausedForPassword &&
           !addon._passwordPromptDetected && !addon._lineHasUnsubmittedInput?.()) {
         addon._sendData('\r')
       }
@@ -895,15 +904,21 @@ export class StartupQueue {
    * Replaces the server-side `source xxx.xxx` approach; output suppression
    * hides the injection command. Resolves when injection is complete - or
    * when it is given up on, never hangs.
+   *
+   * @author xiaogui
+   * @since 2026-11-25 11:08:38
+   * @returns {Promise<boolean|string>} true when this call typed the script
+   *   itself; 'waiting-for-password' when the caller must queue it again;
+   *   false when nothing new was done
    */
   injectShellIntegration = async () => {
     if (this.shellInjected) {
-      return
+      return false
     }
 
     const addon = this.addon
     if (!addon) {
-      return
+      return false
     }
 
     // Mark the injection as running. The caller uses the flag to tell
@@ -914,20 +929,24 @@ export class StartupQueue {
     this.shellIntegrationPending = true
     try {
       const typedByUs = await this._doInjectShellIntegration(addon)
-      // The injection is done and the output suppression window is closed,
-      // so this is the first moment a prompt's OSC 633 ;P;Cwd= can reach
-      // the client. Ask for a fresh prompt to get that report - without it
-      // the directory the shell just reported stays hidden and the file
-      // manager only starts following after the user runs a command.
-      if (typedByUs) {
-        this.requestFreshPrompt(addon)
-      } else if (this.shellInjectionError) {
+      // A password prompt interrupted the injection: hand the sentinel back
+      // so runItem can requeue it instead of losing the injection entirely.
+      if (typedByUs === 'waiting-for-password') {
+        return typedByUs
+      }
+      // Upstream 6.6.6 writes the confirming OSC 633 frame and the prompt
+      // after it straight to the terminal, so the cwd reaches the file
+      // manager without another Enter here. A later SFTP-follow toggle still
+      // asks for one fresh prompt in runItem; sending one here as well drew
+      // two consecutive prompts in the same session.
+      if (!typedByUs && this.shellInjectionError) {
         // Nothing was injected and the server did not inject it either:
         // the session stays a plain terminal. Say so - otherwise the user
         // only sees a grey paperclip and no hint about why the file
         // manager does not follow the shell.
         this.onInjectionFailed?.(this.shellInjectionError)
       }
+      return !!typedByUs
     } finally {
       this.shellIntegrationPending = false
     }
@@ -1152,7 +1171,7 @@ export class StartupQueue {
    * program), where a stray Enter is worse than a bare line.
    *
    * @author xiaogui
-   * @since 2026-11-23 12:39:50
+   * @since 2026-11-25 11:08:38
    * @param {object} addon - The attach addon of this session
    */
   requestFreshPrompt = (addon) => {
