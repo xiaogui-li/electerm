@@ -215,5 +215,9 @@ rm('-rf', 'work/app/package-lock.json')
 rm('-rf', 'work/app/yarn.lock')
 require('./clean-empty-folders').main()
 
+// 给 @electerm/updater 打补丁：tag 兼容 4 段、下载源与校验源改读参数文件。
+// 必须在 npm i 之后执行，否则补丁会被重装覆盖。
+require('./patch-updater').main()
+
 const endTime = +new Date()
 echo(`done pack prepare in ${(endTime - timeStart) / 1000} s`)
