@@ -25,7 +25,7 @@ import {
 } from './shell.js'
 import {
   createRestoreCwdCommand,
-  createWindowsRestoreCwdCommand,
+  createWindowsCdCommand,
   isPowerShellExecutable,
   isRestorableTerminalTab
 } from './ssh-reload-state.js'
@@ -88,6 +88,7 @@ export class StartupQueue {
     this.queue = []
     this.token = 0
     this.running = false
+    this.pausedForPassword = null
     this.shellInjected = false
     this.shellType = null
     // True while an injection is in flight; see injectShellIntegration.
@@ -111,6 +112,8 @@ export class StartupQueue {
   }
 
   dispose = () => {
+    this.token++
+    this.pausedForPassword = null
     for (const t of this.timers) {
       clearTimeout(t)
     }
@@ -469,13 +472,14 @@ export class StartupQueue {
       const usePosix = this.isRemoteShell() || (this.isLocal() && !isWin && !isPowerShellExecutable(shell))
       cwdCommand = usePosix
         ? createRestoreCwdCommand(startFolder)
-        : createWindowsRestoreCwdCommand(startFolder, shell)
+        : createWindowsCdCommand(startFolder, shell)
     }
     if (cwdCommand) {
       scripts.unshift({ script: cwdCommand, delay: 0 })
     }
 
     const token = ++this.token
+    this.pausedForPassword = null
     this.queue = []
     // A new connection is a new pty: whatever was injected into the previous
     // one did not survive it, so the "already injected" answer has to be
@@ -486,12 +490,7 @@ export class StartupQueue {
     this.shellInjectionError = ''
 
     if (this.canInjectShellIntegration()) {
-      this.queue.push({
-        type: 'shell_integration',
-        execute: async () => {
-          await this.injectShellIntegration()
-        }
-      })
+      this.queue.push({ type: 'shell_integration' })
     }
 
     scripts.forEach((script, i) => {
@@ -517,14 +516,9 @@ export class StartupQueue {
    * Put a shell integration injection at the head of the queue.
    * Inserting - instead of firing it off immediately - keeps it serialized
    * against anything still queued and guarantees a single drain loop.
-   */
-  /**
-   * Put a shell integration injection at the head of the queue.
-   * Inserting - instead of firing it off immediately - keeps it serialized
-   * against anything still queued and guarantees a single drain loop.
    *
    * @author xiaogui
-   * @since 2026-11-25 11:08:38
+   * @since 2026-12-07 14:23:58
    * @param {boolean} sendEnter - Request a fresh prompt when enabling path
    *   following after the injection already happened
    * @returns {void}
@@ -532,17 +526,38 @@ export class StartupQueue {
   enqueueShellIntegration = (sendEnter) => {
     this.queue.unshift({
       type: 'shell_integration',
-      execute: async () => {
-        const injected = await this.injectShellIntegration()
-        // A fresh prompt makes the shell emit OSC 633 ;P Cwd= right away.
-        // injectShellIntegration already requested one when it did the
-        // injection itself; only a later toggle needs one from here.
-        if (sendEnter && !injected && this.shellInjected && this.addon) {
-          this.requestFreshPrompt(this.addon)
-        }
-      }
+      // runItem() owns this branch: inject first, then use this flag to
+      // request the cwd prompt when path following was toggled on after
+      // the injection already happened.
+      sendEnter: !!sendEnter
     })
     this.start(this.token)
+  }
+
+  // Submitting a password clears the UI flag before authentication finishes.
+  // Hold queued input until this connection actually draws a shell prompt.
+  pauseForPassword = (addon) => {
+    if (addon === this.addon && (this.running || this.queue.length)) {
+      this.pausedForPassword = addon
+    }
+  }
+
+  onShellPrompt = () => {
+    const addon = this.pausedForPassword
+    if (addon && addon === this.addon && !addon.disposed && !addon._passwordPromptDetected) {
+      this.pausedForPassword = null
+      this.start(this.token)
+    }
+  }
+
+  // Authentication may have interrupted installation before any OSC hook
+  // was installed. Also check the rendered line using the idle-shell rules.
+  onOutputParsed = async (addon) => {
+    if (!addon || this.pausedForPassword !== addon || this.running ||
+        addon._passwordPromptDetected || !this.hasStartupPrompt) return
+    const token = this.token
+    const ready = await this.hasStartupPrompt(this.term).catch(() => false)
+    if (ready && token === this.token && this.pausedForPassword === addon) this.onShellPrompt()
   }
 
   /**
@@ -560,6 +575,8 @@ export class StartupQueue {
         token === this.token &&
         this.queue.length > 0
       ) {
+        if (this.addon?._passwordPromptDetected) this.pauseForPassword(this.addon)
+        if (this.pausedForPassword) break
         const item = this.queue.shift()
         try {
           await this.runItem(item)
@@ -578,6 +595,8 @@ export class StartupQueue {
         this.queue.length > 0
       ) {
         this.start(this.token)
+      } else if (this.pausedForPassword) {
+        this.onOutputParsed(this.addon)
       }
     }
   }
@@ -587,7 +606,19 @@ export class StartupQueue {
       return
     }
     if (item.type === 'shell_integration') {
-      await item.execute()
+      const addon = this.addon
+      const token = this.token
+      const result = await this.injectShellIntegration()
+      if (this.isClosed() || token !== this.token || addon !== this.addon || addon.disposed) return
+      if (result === 'waiting-for-password') {
+        this.queue.unshift(item)
+        return
+      }
+      // Request the cwd immediately when SFTP follow was toggled on.
+      if (item.sendEnter && this.shellInjected && !this.pausedForPassword &&
+          !addon._passwordPromptDetected && !addon._lineHasUnsubmittedInput?.()) {
+        addon._sendData('\r')
+      }
       // Give the freshly injected prompt a moment to finish drawing before
       // anything is typed into it.
       await this.waitForSettle({ usePrompt: false })
@@ -663,7 +694,7 @@ export class StartupQueue {
     const { config, sftpPathFollowSsh } = this.term.props
     const wanted =
       config.showCmdSuggestions ||
-      sftpPathFollowSsh ||
+      (sftpPathFollowSsh && !this.term.supportsLocalCwd) ||
       (config.restoreTerminalSessionOnReload && this.isRestorable())
     if (this.isSsh()) {
       return !!wanted
@@ -688,9 +719,10 @@ export class StartupQueue {
    * when it is given up on, never hangs.
    *
    * @author xiaogui
-   * @since 2026-11-25 11:08:38
-   * @returns {Promise<boolean>} true when this call typed the script itself
-   *   and already asked for a fresh prompt; false when nothing new was done
+   * @since 2026-12-07 14:26:30
+   * @returns {Promise<boolean|string>} true when the integration was
+   *   confirmed, 'waiting-for-password' when the item must be retried after
+   *   authentication, false when nothing was injected
    */
   injectShellIntegration = async () => {
     if (this.shellInjected) {
@@ -702,6 +734,7 @@ export class StartupQueue {
       return false
     }
 
+    this.shellInjectionError = ''
     // Mark the injection as running. The caller uses the flag to tell
     // "the shell reported nothing yet" apart from "the injection has not
     // had its chance yet" - the injection needs the remote shell probe, the
@@ -709,24 +742,18 @@ export class StartupQueue {
     // which take longer than one check interval.
     this.shellIntegrationPending = true
     try {
-      const typedByUs = await this._doInjectShellIntegration(addon)
-      // The injection is done and the output suppression window is closed,
-      // so this is the first moment a prompt's OSC 633 ;P;Cwd= can reach
-      // the client. Ask for a fresh prompt to get that report - without it
-      // the directory the shell just reported stays hidden and the file
-      // manager only starts following after the user runs a command.
-      // Only do this once: enqueueShellIntegration used to send a second
-      // Enter here as well, which drew two prompts.
-      if (typedByUs) {
-        this.requestFreshPrompt(addon)
-      } else if (this.shellInjectionError) {
-        // Nothing was injected and the server did not inject it either:
-        // the session stays a plain terminal. Say so - otherwise the user
-        // only sees a grey paperclip and no hint about why the file
-        // manager does not follow the shell.
+      const result = await this._doInjectShellIntegration(addon)
+      if (result === 'waiting-for-password') {
+        return result
+      }
+      // Nothing was injected and the server did not inject it either:
+      // the session stays a plain terminal. Say so - otherwise the user
+      // only sees a grey paperclip and no hint about why the file
+      // manager does not follow the shell.
+      if (!result && this.shellInjectionError) {
         this.onInjectionFailed?.(this.shellInjectionError)
       }
-      return !!typedByUs
+      return !!result
     } finally {
       this.shellIntegrationPending = false
     }
@@ -736,11 +763,11 @@ export class StartupQueue {
    * The actual injection, see injectShellIntegration.
    *
    * @author xiaogui
-   * @since 2026-11-23 12:42:30
+   * @since 2026-12-07 14:26:51
    * @param {object} addon - The attach addon of this session
-   * @returns {Promise<boolean>} Resolves to true when the script was typed
-   *   into the shell by the client, false when the server had injected it
-   *   already or nothing was injected at all
+   * @returns {Promise<boolean|string>} true when a cwd-confirmed injection
+   *   succeeded, 'waiting-for-password' when authentication interrupted it,
+   *   false when the server injected it already or nothing was confirmed
    */
   _doInjectShellIntegration = async (addon) => {
     // Wait for the shell's first prompt right away, in parallel with the
@@ -785,7 +812,7 @@ export class StartupQueue {
       await promptReady
       // The server injected it at spawn time: the shell already reports its
       // directory from every prompt, no extra one is needed.
-      return false
+      return true
     }
 
     // sh/ash only reports cwd via PS1 (no command tracking), so it is only
@@ -814,11 +841,12 @@ export class StartupQueue {
       let done = false
       let gaveUp = false
       let pollTimer = null
-      // Whether the script really made it into the shell. The paths that
-      // give up before that point must not type anything at all - a shell
-      // that never settles must stay untouched.
+      // Whether the script actually reached the shell, and whether a cwd
+      // frame confirmed the hook. Only a confirmed window may mark the
+      // session injected; a backstop timeout must stay retryable.
       let typed = false
-      const finish = () => {
+      let confirmed = false
+      const finish = (result = confirmed) => {
         if (done) {
           return
         }
@@ -826,28 +854,29 @@ export class StartupQueue {
         clearInterval(pollTimer)
         this.intervals.delete(pollTimer)
         pollTimer = null
-        // true: the script was typed into the shell, so the caller has to
-        // ask for a fresh prompt to get the directory report.
-        resolve(typed)
+        resolve(result)
       }
       // Stop hiding output *without* showing what was hidden: everything
       // buffered in this window is the echo of the injection itself, which is
       // exactly what the window exists to keep off the screen. Writing it out
       // is what made the injected script appear in a PowerShell tab (#4737).
       //
-      // Nothing reached the terminal, so the screen is left at whatever it
-      // showed before the injection - which, on a shell that drew its first
-      // prompt inside the window, is nothing at all. The fresh prompt that
-      // reports the working directory is asked for by the caller.
+      // Failure recovery writes NO keys. A stray Enter here used to land in
+      // whatever owned the terminal - a password / MFA prompt whose bytes the
+      // window had swallowed, or a full-screen program - and submit an empty
+      // password or drive the program.
       const giveUp = () => {
         if (done) {
           return
         }
         gaveUp = true
-        if (addon.outputSuppressed) {
+        if (typed && !confirmed) {
+          this.shellInjectionError = 'confirm'
+        }
+        if (addon.outputSuppressed || addon.onSuppressionEndCallback) {
           addon.stopOutputSuppression(true)
         }
-        finish()
+        finish(false)
       }
 
       // The wait for the shell's first prompt started together with the
@@ -859,7 +888,12 @@ export class StartupQueue {
       // how a password ends up in a log.
       promptReady.then((ready) => {
         if (done || this.addon !== addon || addon.disposed) {
-          return finish()
+          return finish(false)
+        }
+        // Authentication can take over while the prompt wait is running.
+        // Keep the item queued instead of typing into a password prompt.
+        if (this.pausedForPassword === addon) {
+          return finish('waiting-for-password')
         }
         // An SSH prompt may already carry typed input. Injecting a script on
         // top of a half-typed command would corrupt it, so skip this session
@@ -902,10 +936,6 @@ export class StartupQueue {
             lastSeen = last
             sawOutput = true
           }
-          // The addon ended the window itself - OSC 633 was seen.
-          if (!addon.outputSuppressed) {
-            return
-          }
           if (!sawOutput) {
             if (now - startedAt >= injectionMaxWaitMs) {
               giveUp()
@@ -919,14 +949,18 @@ export class StartupQueue {
         this.intervals.add(pollTimer)
 
         // Start suppressing output before sending the integration command.
-        // This hides the command and its output until OSC 633 is detected.
-        // The addon's own timer is only a backstop: the poll above decides.
-        // Marked before the suppression window opens: the window may end
-        // synchronously, and the caller has to know that the script went
-        // into the shell even then.
+        // This hides the command and its output until a complete OSC 633
+        // frame carrying a cwd confirms the hook is live. The addon's own
+        // timer is only a backstop: the poll above decides. Neither the
+        // backstop nor a frame without a cwd counts as success.
         typed = true
-        addon.startOutputSuppression(injectionMaxWaitMs + 2000, () => {
-          if (!gaveUp && !addon.disposed) {
+        addon.startOutputSuppression(injectionMaxWaitMs + 2000, (ok) => {
+          const isConfirmed = !!ok && !gaveUp && !addon.disposed && this.addon === addon
+          confirmed = isConfirmed
+          if (!ok && this.pausedForPassword === addon) {
+            return finish('waiting-for-password')
+          }
+          if (isConfirmed) {
             this.shellInjected = true
           }
           finish()

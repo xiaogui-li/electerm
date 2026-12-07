@@ -2,6 +2,7 @@
  * setting modal
  */
 
+import { upgradeSshBookmark } from '../common/ssh-auth-fields.js'
 import message from '../components/common/message'
 import copy from 'json-deep-copy'
 import {
@@ -55,7 +56,7 @@ export default Store => {
   Store.prototype.onSelectHistory = function (tab) {
     const { store } = window
     store.addTab({
-      ...copy(tab),
+      ...upgradeSshBookmark(copy(tab)),
       ...newTerm(true, true),
       batch: window.openTabBatch ?? store.currentLayoutBatch
     })
@@ -67,10 +68,11 @@ export default Store => {
    * @author xiaogui
    * @since 2026-11-17 09:09:40
    * @param {string} id the bookmark id
-   * @returns {boolean} true when the tab was opened, false when the bookmark
-   *   does not exist anymore (it was deleted after being selected)
+   * @param {string} batch the layout batch
+   * @param {boolean} sshSftpSplitView whether to split the sftp view
+   * @returns {string|boolean} the tab id, or false when the bookmark no longer exists
    */
-  Store.prototype.onSelectBookmark = function (id) {
+  Store.prototype.onSelectBookmark = function (id, batch, sshSftpSplitView) {
     const { store } = window
     const bookmarks = store.bookmarks
     const item = copy(
@@ -81,16 +83,17 @@ export default Store => {
       // the caller can warn and fall back, instead of silently doing nothing
       return false
     }
-    store.addTab({
+    const tabId = store.addTab({
       ...item,
       from: 'bookmarks',
       srcId: item.id,
       ...newTerm(true, true),
-      batch: window.openTabBatch ?? store.currentLayoutBatch
+      ...(sshSftpSplitView !== undefined && { sshSftpSplitView }),
+      batch: batch ?? window.openTabBatch ?? store.currentLayoutBatch
     })
 
     delete window.openTabBatch
-    return true
+    return tabId
   }
 
   Store.prototype.openSetting = function () {
@@ -188,6 +191,9 @@ export default Store => {
 
   Store.prototype.handleChangeSettingTab = function (settingTab) {
     const { store } = window
+    if (settingTab === settingMap.aiConfigs) {
+      return store.toggleAIConfig(false)
+    }
     const arr = store.getItems(settingTab)
     const item = getInitItem(arr, settingTab)
     store.storeAssign({

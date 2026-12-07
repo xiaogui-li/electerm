@@ -2,6 +2,7 @@
  * widgets related functions
  */
 
+import { matchesWidgetAIConfig } from '../common/ai-feature'
 import message from '../components/common/message'
 import {
   settingMap,
@@ -13,9 +14,7 @@ import generate from '../common/uid'
 import { noteWidgets } from '../common/credential-provider.jsx'
 import { safeGetItemJSON, safeSetItemJSON } from '../common/safe-local-storage'
 import { currentLang, localizeWidgetInfo } from '../common/widget-i18n'
-import {
-  withPersistedApiKeys
-} from '../common/widget-api-key'
+import { withPersistedApiKeys, getOrCreateApiKey } from '../common/widget-api-key'
 import {
   stripApiKeys,
   dedupeAutoRunWidgets,
@@ -61,8 +60,24 @@ function configsOf (widgetId) {
   return widgetConfigs.get(widgetId) || []
 }
 
+function autoRunConfig (item) {
+  return { ...deepCopy(item.config || {}), ...savedWidgetConfig(item.widgetId) }
+}
+
 export default Store => {
+  /**
+   * Load widget manifests and remember their secret field definitions.
+   * Returns an empty list when the renderer has no IPC bridge yet, which is
+   * also how the autorun path behaves in isolated unit tests.
+   *
+   * @author xiaogui
+   * @since 2026-12-07 14:31:09
+   * @returns {Promise<object[]>} the localized widget manifests
+   */
   Store.prototype.listWidgets = async () => {
+    if (!window.pre?.runGlobalAsync) {
+      return []
+    }
     const widgets = await window.pre.runGlobalAsync('listWidgets')
     // remember the manifests: the launch list needs them to know which config
     // fields hold a secret
@@ -220,24 +235,22 @@ export default Store => {
 
   // Apply the AI config a widget proposed with its result (see
   // app/widgets/ai-config.js, which whitelists the fields in the main process).
-  // The renderer writes it, on purpose: store.config is what the AI settings
-  // form edits and what the watcher persists, so a widget's offer goes through
-  // exactly the same path as a hand-typed one instead of around it.
+  // A widget offering a new endpoint must never inherit another provider's
+  // API key or authenticated proxy. Reuse an identical offer when possible.
   Store.prototype.applyWidgetAIConfig = (aiConfig) => {
-    if (!aiConfig || typeof aiConfig !== 'object') {
-      return
-    }
-    const patch = {}
-    for (const key of Object.keys(aiConfig)) {
-      if (typeof aiConfig[key] === 'string') {
-        patch[key] = aiConfig[key]
-      }
-    }
-    if (!Object.keys(patch).length) {
-      return
-    }
-    window.store.updateConfig(patch)
-    message.success('AI settings updated')
+    if (!aiConfig?.baseURLAI) return
+    const { store } = window
+    const existing = store.aiConfigs.find(conf => matchesWidgetAIConfig(conf, aiConfig))
+    const { roleAI, languageAI } = store.activeAIConfig || store.newAIConfig()
+    const record = existing || store.saveAIConfig({
+      ...store.newAIConfig(),
+      roleAI,
+      languageAI,
+      nameAI: aiConfig.baseURLAI,
+      ...aiConfig
+    })
+    store.applyAIConfig(record.id)
+    message.success(window.translate('saved'))
   }
 
   Store.prototype.openWidgetsModal = () => {
@@ -351,11 +364,32 @@ export default Store => {
     store.setWidgetAutoRun(id, true, instance ? instance.config : runConfig)
   }
 
-  Store.prototype.startAutoRunWidgets = async function () {
+  /**
+   * Start every widget the user marked for autorun.
+   * A launch row is scrubbed before it is written back to the database, so a
+   * key left there by an older version is kept in memory for this launch and
+   * handed to the widget's own key store before the row is replaced.
+   *
+   * @author xiaogui
+   * @since 2026-12-07 14:30:38
+   * @param {boolean} mcpLaunch - whether the MCP prelaunch handshake should run
+   * @returns {Promise<void>} resolves once every eligible widget was started
+   */
+  Store.prototype.startAutoRunWidgets = async function (mcpLaunch) {
     const { store } = window
-    const items = store.autoRunWidgets
-    if (!items || !items.length) {
+    const items = store.autoRunWidgets || []
+    if (!items.length) {
       return
+    }
+    // An older version wrote the key straight into the launch row. Capture
+    // it before stripApiKeys() removes it, otherwise the first start after
+    // upgrading would generate a new key and silently replace the old one.
+    const legacyApiKeys = new Map()
+    for (const item of items) {
+      const key = item.config?.apiKey
+      if (item.widgetId === 'mcp-server' && typeof key === 'string' && key) {
+        legacyApiKeys.set(item.widgetId, key)
+      }
     }
     // the manifests decide which fields hold a secret, and they are needed
     // before the first widget starts
@@ -380,30 +414,51 @@ export default Store => {
     // process (refreshWidgetInstances runs first, see load-data.js): starting
     // them again would only raise "already has a running instance"
     const running = new Set(store.widgetInstances.map(i => i.widgetId))
+    if (running.has('mcp-server')) store.initMcpHandler()
+    if (mcpLaunch) {
+      try {
+        const hasMcpAutoRun = items.some(item =>
+          item.widgetId === 'mcp-server' && autoRunConfig(item).autoRun !== false
+        )
+        const launch = await window.pre.runGlobalAsync('prepareMcpLaunch', hasMcpAutoRun)
+        if (launch?.notice) {
+          message.warning(launch.notice, 10)
+        } else if (launch && !running.has('mcp-server')) {
+          store.initMcpHandler()
+          const key = launch.needsKey ? getOrCreateApiKey('mcp-server', 'apiKey') : undefined
+          await window.pre.runGlobalAsync('startPendingMcp', key)
+          await store.refreshWidgetInstances()
+        }
+      } catch (err) {
+        store.onError(err)
+      }
+    }
     for (const item of cleaned) {
       if (running.has(item.widgetId)) {
         continue
       }
       try {
-        const runConfig = {
-          ...deepCopy(item.config),
-          ...savedWidgetConfig(item.widgetId)
-        }
+        const runConfig = autoRunConfig(item)
         // The widget's own switch can turn autorun off without the list being
         // rewritten (older saved entries, or a config restored from backup).
         if (runConfig.autoRun === false) {
           continue
         }
+        if (item.widgetId === 'mcp-server') {
+          // An older launch entry may hold the only copy of the key. It was
+          // scrubbed from the stored row above, so use the captured value.
+          runConfig.apiKey = getOrCreateApiKey(
+            item.widgetId,
+            'apiKey',
+            legacyApiKeys.get(item.widgetId) || runConfig.apiKey
+          )
+        }
         const configs = configsOf(item.widgetId)
-        // The secret comes from the widget's own key store, never from the
-        // saved config: that store keeps the key the user chose across
-        // restarts, and a key generated for one launch is remembered there
-        // instead of being a new one on the next launch.
-        const finalConfig = withPersistedApiKeys(
-          item.widgetId,
-          configs,
-          stripApiKeys(configs, runConfig)
-        )
+        // The launch row was scrubbed above, so this config carries only the
+        // in-memory key (from an older row or the widget's own form state).
+        // withPersistedApiKeys remembers a typed key and fills an empty one,
+        // keeping the same secret on every launch.
+        const finalConfig = withPersistedApiKeys(item.widgetId, configs, runConfig)
         // runWidget refreshes the instance list from the main process
         await store.runWidget(item.widgetId, finalConfig)
       } catch (err) {

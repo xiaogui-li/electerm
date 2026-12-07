@@ -67,6 +67,173 @@ describe('shell detection', () => {
   })
 })
 
+describe('Bash prompt integration', { skip: process.platform === 'win32' }, () => {
+  const start = '\x1b]633;A\x07'
+  const end = '\x1b]633;B\x07'
+
+  async function runBash (...setup) {
+    const { execFileSync } = require('node:child_process')
+    const { getShellIntegrationCommand } = await load()
+    return execFileSync('bash', ['--noprofile', '--norc', '--noediting', '-i'], {
+      // Bash writes the prompt to stderr and the integration writes to stdout.
+      input: ['exec 2>&1', ...setup, getShellIntegrationCommand('bash').trimEnd(), 'false', 'exit 0'].join('\n'),
+      env: { PATH: process.env.PATH, TERM: 'dumb', PS1: 'build$ ', HISTFILE: '/dev/null' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      encoding: 'utf8'
+    })
+  }
+
+  test('marks a static prompt exactly once on each redraw', async () => {
+    const output = await runBash()
+    assert.ok(!output.includes('\x1b]633;E;export ELECTERM_SHELL_INTEGRATION=1\x07'))
+    assert.equal(output.split(start + 'build$ ' + end).length - 1, 2)
+    assert.equal(output.split(end).length - 1, 2)
+  })
+
+  test('marks the prompt after the user hooks rebuild it', async () => {
+    const output = await runBash(
+      'set_prompt() { PS1="status=$?"; }',
+      'finish_prompt() { PS1+=" ready$ "; }',
+      // Modern Bash runs each array entry. Older versions take a command string.
+      'if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )); then PROMPT_COMMAND=(set_prompt finish_prompt); else PROMPT_COMMAND="set_prompt; finish_prompt;"; fi'
+    )
+    assert.ok(output.includes(start + 'status=1 ready$ ' + end), output)
+    assert.equal(output.split(end).length - 1, 2)
+  })
+
+  test('keeps reporting commands, exit status and cwd with a read-only PS1', async () => {
+    const output = await runBash('readonly PS1')
+    assert.ok(output.includes('\x1b]633;E;false\x07\x1b]633;C\x07'), output)
+    assert.ok(output.includes('\x1b]633;D;1\x07\x1b]633;P;Cwd='), output)
+    assert.ok(output.includes(start + 'build$ '), output)
+    assert.ok(!output.includes(end))
+  })
+
+  // A child bash inherits the exported marker but NOT PROMPT_COMMAND or the
+  // DEBUG trap. A marker-only guard skipped the reinstall there, so the child
+  // never reported a cwd and SFTP follow froze at the parent's last path.
+  test('installs even when the marker was inherited without the hooks', async () => {
+    const output = await runBash('export ELECTERM_SHELL_INTEGRATION=1')
+    assert.ok(output.includes('\x1b]633;P;Cwd='), output)
+  })
+
+  // The child-shell half of the same bug, deterministic without a pty: a
+  // fresh bash started with the marker in its environment (what `bash`, `su`
+  // or a login shell hands down) has no hooks. The injection must install
+  // them anyway. (True interactive nesting shares the pty line discipline and
+  // is covered by the e2e path-follow spec; piped stdin can not model it -
+  // the parent's read-ahead steals the child's input.)
+  test('a child shell started with the marker installs the hooks anyway', async () => {
+    const { execFileSync } = require('node:child_process')
+    const { getShellIntegrationCommand } = await load()
+    const output = execFileSync('bash', ['--noprofile', '--norc', '--noediting', '-i'], {
+      input: [
+        'exec 2>&1',
+        getShellIntegrationCommand('bash').trimEnd(),
+        'cd /tmp',
+        'exit 0'
+      ].join('\n'),
+      env: {
+        PATH: process.env.PATH,
+        TERM: 'dumb',
+        PS1: 'build$ ',
+        HISTFILE: '/dev/null',
+        ELECTERM_SHELL_INTEGRATION: '1'
+      },
+      encoding: 'utf8',
+      timeout: 15000
+    })
+    assert.ok(output.includes('\x1b]633;P;Cwd=/tmp'), output)
+  })
+
+  test('repairs functions referenced by an inherited scalar prompt without duplicating its entries', async () => {
+    const { execFileSync } = require('node:child_process')
+    const { getShellIntegrationCommand } = await load()
+    const inherited = '__e_cmd; PS1="child$ "\n__e_prompt_end'
+    const output = execFileSync('bash', ['--noprofile', '--norc', '--noediting', '-i'], {
+      input: [
+        getShellIntegrationCommand('bash').trimEnd(),
+        'cd /tmp',
+        'printf "\\x3centry>%s\\x3c/entry>" "${PROMPT_COMMAND[@]}"', // eslint-disable-line no-template-curly-in-string
+        'exit 0'
+      ].join('\n'),
+      env: { PATH: process.env.PATH, TERM: 'dumb', HISTFILE: '/dev/null', PROMPT_COMMAND: inherited },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      timeout: 15000
+    })
+    assert.ok(output.includes('\x1b]633;P;Cwd=/tmp\x07'), output)
+    assert.ok(output.includes('\x1b]633;E;cd /tmp\x07'), output)
+    assert.deepEqual([...output.matchAll(/<entry>([^<]*)<\/entry>/g)].map(match => match[1]), [inherited])
+  })
+
+  // The marker is exported only after the hooks are in: when the install
+  // fails halfway (a readonly PROMPT_COMMAND), it must stay empty so the next
+  // attempt is not blocked by a stale "already injected" answer.
+  test('a failed install leaves the marker empty', async () => {
+    const { execFileSync } = require('node:child_process')
+    const { getShellIntegrationCommand } = await load()
+    const output = execFileSync('bash', ['--noprofile', '--norc', '--noediting', '-i'], {
+      input: [
+        'exec 2>&1',
+        'readonly PROMPT_COMMAND=orig',
+        getShellIntegrationCommand('bash').trimEnd(),
+        'echo "MARKER=[$ELECTERM_SHELL_INTEGRATION]"',
+        'exit 0'
+      ].join('\n'),
+      env: { PATH: process.env.PATH, TERM: 'dumb', PS1: 'build$ ', HISTFILE: '/dev/null' },
+      encoding: 'utf8',
+      timeout: 15000
+    })
+    assert.ok(output.includes('MARKER=[]'), output)
+    assert.ok(!output.includes('\x1b]633;P;Cwd='), output)
+  })
+})
+
+// The guards must key on the installed hook, not the exported marker, on
+// every shell: the marker survives into child shells that lost the hooks.
+describe('injection guards', () => {
+  test('bash exports after installing PROMPT_COMMAND and before tracking commands', async () => {
+    const { getInlineShellIntegration } = await load()
+    const cmd = getInlineShellIntegration('bash')
+    assert.ok(cmd.includes('! declare -F __e_cmd'))
+    assert.ok(!cmd.includes('-z "${ELECTERM_SHELL_INTEGRATION'), 'no marker-only guard')
+    const mark = cmd.indexOf('export ELECTERM_SHELL_INTEGRATION=1')
+    assert.ok(cmd.indexOf('PROMPT_COMMAND="__e_cmd') < mark)
+    assert.ok(mark < cmd.indexOf("trap '__e_pre' DEBUG"))
+  })
+
+  test('zsh guards on the precmd hook array and exports the marker last', async () => {
+    const { getInlineShellIntegration } = await load()
+    const cmd = getInlineShellIntegration('zsh')
+    assert.match(cmd, /\[\[ "\$\{precmd_functions\[\*\]\}" != \*__e_precmd\* \]\]/)
+    assert.ok(
+      cmd.indexOf('export ELECTERM_SHELL_INTEGRATION=1') > cmd.indexOf('preexec_functions+=(__e_preexec)'),
+      'marker exported after the hooks'
+    )
+  })
+
+  test('sh guards on the PS1 marker and exports the variable last', async () => {
+    const { getInlineShellIntegration } = await load()
+    const cmd = getInlineShellIntegration('sh')
+    assert.ok(cmd.includes('if case "$PS1" in'), cmd)
+    assert.ok(
+      cmd.indexOf('export ELECTERM_SHELL_INTEGRATION=1') > cmd.indexOf('then PS1='),
+      'variable exported after the prompt is installed'
+    )
+  })
+
+  test('fish guards on the prompt function', async () => {
+    const { getInlineShellIntegration } = await load()
+    const cmd = getInlineShellIntegration('fish')
+    assert.ok(cmd.includes('not functions -q __e_prompt'), cmd)
+    assert.ok(
+      cmd.indexOf('set -g ELECTERM_SHELL_INTEGRATION 1') > cmd.indexOf('function __e_postexec'),
+      'marker set after the hooks'
+    )
+  })
+})
+
 // #4737: PowerShell has no PROMPT_COMMAND, so the prompt function is wrapped.
 // It is what tells the app the live cwd a ctrl+clicked relative path is
 // resolved against. A Windows local pty gets the script as a spawn argument

@@ -29,6 +29,11 @@
  * electerm.onTabStatusChange(fn), and electerm.closeTab(id).
  * Both subscriptions return an unsubscribe function and receive a snapshot
  * with the tab's public fields at the top level (see widget-tab-events.js).
+ * Use electerm.addEventListener(type, fn, options) and removeEventListener
+ * with standard CustomEvents. tabOpen and tabStatusChange carry the public
+ * tab in event.detail. bookmarkOpen fires after a bookmark picker opens a
+ * tab and carries { bookmarkId, tabId, panel? }. A panel has a type (e.g.
+ * 'addTabMenu') and an id valid for that opening. closePanel(id) dismisses it.
  *
  * `electerm.styles: ["style.css"]` is the whole widget for a restyling one: the
  * host reads those files and hands them to the renderer for as long as an
@@ -39,10 +44,10 @@
  * (app/widgets/api.js) — the only module a widget's server script is allowed to
  * use to reach the host.
  *
- * `aiConfig` in a result (a run result, or an action result) is an offer, not a
- * write: the widget panel lists the values and the user presses "Use these
- * settings" to put them into Settings -> AI. Only the fields in
- * ./ai-config.js are accepted, and the system prompt is not one of them.
+ * A run or action result can offer an `aiConfig`. Applying the offer in
+ * the widget panel selects a matching saved AI configuration or creates one
+ * from the fields allowed in ./ai-config.js. A new configuration uses the
+ * current role and language. An omitted or empty API key or proxy stays empty.
  *
  * `bookmarks` in an action result is the same kind of offer: `{ bookmarks,
  * bookmarkGroups }`, the shape of electerm's own bookmark export, listed with

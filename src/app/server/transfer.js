@@ -9,6 +9,11 @@ const log = require('../common/log')
 
 const { FolderTransfer } = require('ssh2-scp/folder-transfer')
 
+const defaultChunkSize = 32 * 1024
+const defaultConcurrency = 64
+const largeUploadChunkSize = 128 * 1024
+const transferWindow = defaultChunkSize * defaultConcurrency
+
 class Transfer {
   constructor ({
     remotePath,
@@ -38,8 +43,8 @@ class Transfer {
     this.isUpload = isd
     this.isDirectory = isDirectory
     this.options = options
-    this.concurrency = options.concurrency || 64
-    this.chunkSize = options.chunkSize || 32768
+    this.concurrency = options.concurrency || defaultConcurrency
+    this.chunkSize = options.chunkSize || defaultChunkSize
     this.mode = options.mode
     this.encode = encode
     this.onData = _.throttle((data) => {
@@ -51,7 +56,7 @@ class Transfer {
     this.timers = {}
 
     this.ws = ws
-    this.initTransfer(type)
+    this.initTransfer(type).catch(err => this.onError(err))
   }
 
   shouldUseSsh2ScpTransfer = () => {
@@ -80,12 +85,17 @@ class Transfer {
             resolve(sftp)
           })
         })
+        if (this.onDestroy) {
+          separateSftp.end()
+          return
+        }
         this.sftp = separateSftp
         this.ownsSftp = true
         const isd = type === 'download'
         this.src = isd ? separateSftp : fs
         this.dst = isd ? fs : separateSftp
       } catch (e) {
+        if (this.onDestroy) return
         // Fallback to the shared SFTP channel (src/dst already set in constructor)
       }
     }
@@ -170,16 +180,22 @@ class Transfer {
 
   // from https://github.com/mscdex/ssh2-streams/blob/master/lib/sftp.js
   fastXfer () {
-    const { src, srcPath } = this
-    src.open(srcPath, 'r', this.onSrcOpen)
+    this.openFile(this.src, this.srcPath, 'r', this.onSrcOpen)
+  }
+
+  openFile (endpoint, path, mode, callback) {
+    endpoint.open(path, mode, (err, handle) => {
+      if (this.onDestroy) {
+        if (!err) endpoint.close(handle, log.error)
+        return
+      }
+      callback(err, handle)
+    })
   }
 
   onSrcOpen = (err, sourceHandle) => {
     if (err) {
       return this.onError(err)
-    }
-    if (this.onDestroy) {
-      return
     }
     const { src } = this
     const th = this
@@ -190,6 +206,7 @@ class Transfer {
   }
 
   tryStat = (err, attrs) => {
+    if (this.onDestroy) return
     const { src, dst, srcPath, dstPath } = this
     const th = this
     if (err) {
@@ -207,16 +224,12 @@ class Transfer {
       return th.onError(err)
     }
     this.fsize = attrs.size
-    dst.open(dstPath, 'w', this.onDstOpen)
+    this.openFile(dst, dstPath, 'w', this.onDstOpen)
   }
 
   onDstOpen = (err, destHandle) => {
     if (err) {
       return this.onError(err)
-    }
-
-    if (this.onDestroy) {
-      return
     }
 
     let {
@@ -231,7 +244,6 @@ class Transfer {
     // internal state variables
     let pdst = 0
     let total = 0
-    let bufsize = chunkSize * concurrency
 
     const { fsize } = this
 
@@ -285,6 +297,21 @@ class Transfer {
       return onerror()
     }
 
+    if (src === fs && !this.options.chunkSize && !this.options.concurrency) {
+      const maxWriteLength = dst.getMaxWriteLength?.(destHandle)
+      if (maxWriteLength === 0) {
+        return onerror(new Error('SFTP packet limit leaves no room for file data'))
+      }
+      if (maxWriteLength >= largeUploadChunkSize && fsize >= transferWindow) {
+        // Keep the same 2 MiB in flight with fewer WRITE requests.
+        chunkSize = largeUploadChunkSize
+        concurrency = transferWindow / chunkSize
+      } else if (maxWriteLength < chunkSize) {
+        chunkSize = maxWriteLength
+      }
+    }
+
+    let bufsize = chunkSize * concurrency
     // Use less memory where possible
     while (bufsize > fsize) {
       if (concurrency === 1) {
@@ -448,6 +475,7 @@ class Transfer {
   }
 
   destroy = () => {
+    if (this.onDestroy) return
     this.onDestroy = true
     this.scpTransfer && this.scpTransfer.destroy && this.scpTransfer.destroy()
     setTimeout(this.kill, 200)

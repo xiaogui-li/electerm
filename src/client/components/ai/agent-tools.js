@@ -1,5 +1,23 @@
+import { cloneDeep, isEqual } from 'lodash-es'
+import { addThemeTool, addQuickCommandTool, addTheme, addQuickCommand } from './agent-creators'
+import { listSettings, updateSetting, validateSetting } from './agent-settings'
+import { bookmarkEditFieldsTool, editBookmarkTool, editBookmark, getBookmarkEditSchema, loadBookmarkEditOptions, validateBookmarkEdit } from './agent-bookmarks'
 import { z } from '../../common/zod'
+import message from '../common/message'
+import { refs } from '../common/ref'
+import { redactCredential } from './agent-redaction'
 import { bookmarkSchemas } from '../../common/bookmark-schemas'
+import { getBookmarkType } from '../../common/bookmark-export-filter'
+import { sensitiveReadPath } from '../../common/mcp-transfer-guard'
+import { requestAgentApproval } from './agent-approval'
+import { canRememberAgentCommand } from './agent-permissions'
+import { isReadOnlyAgentCommand, mentionsSensitivePath } from './agent-read-only-commands'
+import { getIdleShellType } from '../terminal/idle-shell'
+import {
+  readAgentApprovalMode,
+  readAgentCommandAllowlist,
+  rememberAgentCommand
+} from './agent-permission-preferences'
 
 function buildAddBookmarkParameters () {
   const typeProperties = {}
@@ -87,6 +105,58 @@ function buildExportBookmarkParameters () {
 }
 
 export const agentTools = [
+  addThemeTool,
+  addQuickCommandTool,
+  bookmarkEditFieldsTool,
+  editBookmarkTool,
+  {
+    type: 'function',
+    function: {
+      name: 'list_settings',
+      strict: false,
+      description: 'Discover editable electerm preferences. Omit key to list setting keys. Supply one key to get its type, constraints and live options with their stored values and display names. For themes, use query for a name and appearance for a light or dark interface. Each page contains up to 20 matches.',
+      parameters: {
+        type: 'object',
+        properties: {
+          key: { type: 'string', description: 'Setting key, e.g. language for the interface language.' },
+          query: { type: 'string', description: 'For theme, match part of a name or ID, case-insensitively.' },
+          appearance: { type: 'string', enum: ['dark', 'light'], description: 'For theme, filter by UI background brightness.' },
+          offset: { type: 'integer', minimum: 0, description: 'For theme, use nextOffset with the same filters for the next page.' }
+        },
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_setting',
+      description: 'Change one electerm preference requested by the user. Look up the key with list_settings first and use the exact option value and type.',
+      parameters: {
+        type: 'object',
+        properties: {
+          key: { type: 'string' },
+          value: {
+            anyOf: [
+              { type: 'string' }, { type: 'boolean' }, { type: 'number' },
+              { type: 'array', items: { type: 'string' } },
+              {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { keyword: { type: 'string' }, color: { type: 'string' } },
+                  required: ['keyword', 'color'],
+                  additionalProperties: false
+                }
+              }
+            ]
+          }
+        },
+        required: ['key', 'value'],
+        additionalProperties: false
+      }
+    }
+  },
   {
     type: 'function',
     function: {
@@ -199,11 +269,21 @@ export const agentTools = [
     type: 'function',
     function: {
       name: 'list_bookmarks',
-      description: 'List all saved bookmarks (SSH, Telnet, VNC, etc.).',
+      strict: false,
+      description: 'List saved bookmarks. Supply ids from list_bookmark_groups to inspect only the members of a folder.',
       parameters: {
         type: 'object',
-        properties: {}
+        properties: { ids: { type: 'array', items: { type: 'string' }, description: 'Omit to list all bookmarks.' } },
+        additionalProperties: false
       }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_bookmark_groups',
+      description: 'List bookmark folders with their IDs, titles, direct bookmarkIds and child bookmarkGroupIds. Use these IDs to identify members of a requested folder.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false }
     }
   },
   {
@@ -534,9 +614,102 @@ export const agentTools = [
   }
 ]
 
-export async function executeToolCall (toolName, args) {
+// New tools require review until their implementation has been classified.
+const readOnlyTools = new Set([
+  'list_settings', 'get_bookmark_edit_schema',
+  'list_tabs', 'get_active_tab', 'list_bookmarks', 'list_bookmark_groups',
+  'get_terminal_output', 'get_terminal_status',
+  'sftp_list', 'sftp_stat',
+  'sftp_transfer_list', 'sftp_transfer_history',
+  'get_background_task_status', 'get_background_task_log'
+])
+
+async function approveAgentTool (name, args, properties, signal) {
+  const declaredArgs = Object.keys(args).every(key => Object.hasOwn(properties, key))
+  if (declaredArgs && readOnlyTools.has(name)) return true
+  if (declaredArgs && name === 'sftp_read_file' && typeof args.remotePath === 'string' &&
+      args.remotePath.trim() && !sensitiveReadPath(args.remotePath)) return true
+  if (readAgentApprovalMode() === 'auto') return true
+
+  const foreground = name === 'send_terminal_command'
+  let allowRemember = declaredArgs && (foreground || name === 'run_background_command') &&
+    canRememberAgentCommand(args.command)
+  if (allowRemember) {
+    const saved = readAgentCommandAllowlist().includes(args.command)
+    // A missing shell classification falls through to the approval dialog.
+    const shell = foreground && !saved ? await getIdleShellType(args.tabId).catch(() => '') : ''
+    try {
+      // Read the target's live OSC cwd after any asynchronous SSH probe.
+      const tracker = refs.get('term-' + args.tabId)?.cmdAddon
+      const cwd = tracker?.hasShellIntegration() ? tracker.getCwd() : ''
+      allowRemember = !mentionsSensitivePath(args.command, cwd)
+    } catch {
+      allowRemember = false
+    }
+    if (allowRemember && (saved || (shell && isReadOnlyAgentCommand(args.command, shell)))) return true
+  }
+
+  if (signal.aborted) return false
+  const decision = await requestAgentApproval({ name, args, allowRemember, signal })
+  if (signal.aborted) return false
+  if (decision === 'remember' && allowRemember && !rememberAgentCommand(args.command)) {
+    message.warning('Approved for this run. The command couldn’t be saved to the allowed commands list.')
+  }
+  return decision === 'once' || (decision === 'remember' && allowRemember)
+}
+
+// Return null when review stops the turn. Only publish the running state when
+// the reviewed arguments are about to reach the tool.
+export async function executeToolCall (toolName, args, { signal, onStart }) {
+  const store = window.store
+  const tool = agentTools.find(tool => tool.function.name === toolName)
+  if (!tool) throw new Error(`Unknown agent tool: ${toolName}`)
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    throw new Error('Tool arguments must be an object')
+  }
+
+  // Resolve an implicit target once. Switching tabs while a dialog is open
+  // must not change which terminal or SFTP session receives the operation.
+  const { properties, required } = tool.function.parameters
+  if (tool.function.parameters.additionalProperties === false &&
+      Object.keys(args).some(key => !Object.hasOwn(properties, key))) {
+    throw new Error('Unexpected tool argument')
+  }
+  if (properties.tabId && !required?.includes('tabId') && !args.tabId) {
+    if (!store.activeTabId) throw new Error('No active tab')
+    args = { ...args, tabId: store.activeTabId }
+  }
+
+  if (toolName === 'update_setting') validateSetting(args)
+  let options
+  let reviewedBookmark
+  if (toolName === 'edit_bookmark' || toolName === 'get_bookmark_edit_schema') {
+    options = await loadBookmarkEditOptions(args)
+    if (toolName === 'edit_bookmark') {
+      validateBookmarkEdit(args, options)
+      reviewedBookmark = cloneDeep(store.bookmarks.find(b => b.id === args.id))
+    }
+  }
+  const approved = await approveAgentTool(toolName, args, properties, signal)
+  if (!approved || signal.aborted) return null
+  if (reviewedBookmark && !isEqual(reviewedBookmark, store.bookmarks.find(b => b.id === args.id))) {
+    throw new Error('The bookmark changed during approval. Review its current settings before retrying.')
+  }
+  onStart(args)
+  return dispatchToolCall(toolName, args, options)
+}
+
+async function dispatchToolCall (toolName, args, options) {
   const store = window.store
   switch (toolName) {
+    case 'add_theme':
+      return JSON.stringify(addTheme(args))
+    case 'add_quick_command':
+      return JSON.stringify(addQuickCommand(args))
+    case 'list_settings':
+      return JSON.stringify(listSettings(args))
+    case 'update_setting':
+      return JSON.stringify(await updateSetting(args))
     case 'send_terminal_command': {
       store.mcpSendTerminalCommand(args)
       const idleResult = await store.mcpWaitForTerminalIdle({
@@ -558,8 +731,21 @@ export async function executeToolCall (toolName, args) {
       return JSON.stringify(store.mcpSwitchTab(args))
     case 'close_tab':
       return JSON.stringify(store.mcpCloseTab(args))
-    case 'list_bookmarks':
-      return JSON.stringify(store.mcpListBookmarks())
+    case 'list_bookmarks': {
+      if (args.ids !== undefined && (!Array.isArray(args.ids) || !args.ids.every(id => typeof id === 'string'))) {
+        throw new Error('Expected a list of bookmark IDs')
+      }
+      const ids = args.ids && new Set(args.ids)
+      const bookmarks = store.mcpListBookmarks()
+      const matches = ids ? bookmarks.filter(b => ids.has(b.id)) : bookmarks
+      return JSON.stringify(matches.map(b => ({ ...b, type: getBookmarkType(b) })), redactCredential)
+    }
+    case 'list_bookmark_groups':
+      return JSON.stringify(store.mcpListBookmarkGroups())
+    case 'edit_bookmark':
+      return JSON.stringify(editBookmark(args, options))
+    case 'get_bookmark_edit_schema':
+      return JSON.stringify(getBookmarkEditSchema(args, options))
     case 'open_bookmark':
       return JSON.stringify(store.mcpOpenBookmark(args))
     case 'add_bookmark': {

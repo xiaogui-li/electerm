@@ -108,12 +108,14 @@ export const settingMap = buildConst([
   'addressBookmarks',
   'profiles',
   'widgets',
+  'aiConfigs',
   'workspaces',
   'triggers'
 ])
 
 export const staticNewItemTabs = new Set([
   'terminalThemes',
+  'aiConfigs',
   'quickCommands',
   'profiles',
   'triggers'
@@ -264,8 +266,8 @@ export const syncTokenCreateUrls = {
 }
 export const settingSyncId = 'setting-sync'
 export const settingTerminalId = 'setting-terminal'
+export const settingAIId = 'setting-ai'
 export const settingShortcutsId = 'setting-shortcuts'
-export const settingAiId = 'setting-ai'
 export const settingCommonId = 'setting-common'
 export const settingPasswordsId = 'setting-passwords'
 // Built in items the user is not allowed to delete: the two settings tabs,
@@ -306,14 +308,14 @@ export const srcsSkipUpgradeCheck = [
   '.snap',
   'skip-upgrade-check'
 ]
-export const termLSPrefix = 'term:sess:'
+export { termLSPrefix } from './safe-local-storage.js'
 export const batchInputLsKey = 'batch-inputs'
 export const rendererTypes = {
   dom: 'dom',
   webGL: 'webGL'
 }
-export const downloadUpgradeTimeout = 20000
 export const expandedKeysLsKey = 'expanded-keys'
+export const startupWorkspaceLsKey = 'startup-workspace'
 export const resolutionsLsKey = 'custom-resolution-key'
 export const checkedKeysLsKey = 'checked-keys'
 export const quickCommandLabelsLsKey = 'quick-command-label'
@@ -327,11 +329,12 @@ export const aiConfigWikiLink = 'https://github.com/electerm/electerm/wiki/AI-mo
 export const installCommandHelpLink = 'https://github.com/electerm/electerm/wiki/Install-electerm-command'
 export const sshKeyContentOrPathHelpLink = 'https://github.com/electerm/electerm/wiki/SSH-Key-Content-vs-Key-Path'
 
-// Toggle options that have a wiki page explaining what they actually change.
-// renderToggle() looks the config key up here and renders a HelpIcon only for
-// the keys listed, so a toggle without an explanation stays clean. Add a page
-// under https://github.com/electerm/electerm/wiki first, then add its key here.
-export const toggleWikiMap = {
+export const terminalSettingWikiLinks = {
+  disableWrap: 'https://github.com/electerm/electerm/wiki/Disable-terminal-wrapping',
+  disableKeywordHighlight: regexHelpLink,
+  showCmdSuggestions: 'https://github.com/electerm/electerm/wiki/Terminal-command-suggestions',
+  backspaceMode: 'https://github.com/electerm/electerm/wiki/Terminal-Backspace-sequence',
+  shiftEnterMode: 'https://github.com/electerm/electerm/wiki/Terminal-Shift-Enter-sequence',
   mouseEventsRequireAlt:
     'https://github.com/electerm/electerm/wiki/Mouse-events-require-alt',
   sftpPathFollowSsh:
@@ -429,6 +432,7 @@ export const syncDataMaps = {
   terminalThemes: ['terminalThemes'],
   quickCommands: ['quickCommands'],
   profiles: ['profiles'],
+  aiConfigs: ['aiConfigs'],
   addressBookmarks: ['addressBookmarks'],
   workspaces: ['workspaces'],
   triggers: ['triggers']

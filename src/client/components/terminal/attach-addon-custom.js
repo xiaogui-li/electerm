@@ -28,6 +28,17 @@ const MAX_SUPPRESSED_CHARS = 200000
 // keystroke typed right after it is not swallowed.
 const SUPPRESS_QUIET_MS = 150
 
+// A write that submits whatever is on the current input line (Enter/Ctrl-C).
+function submitsInput (data) {
+  return typeof data === 'string' && (data.endsWith('\r') || data.endsWith('\n') || data.endsWith('\x03'))
+}
+
+// OSC 633 frames are recognised as a stream: the pty splits output at
+// arbitrary byte boundaries, so the prefix, payload and terminator can each
+// land in a different chunk.
+const OSC633_PREFIX = ESC + ']633;'
+const MAX_OSC633_CARRY = 8192
+
 function ansiSequenceEnd (str, start) {
   const type = str[start + 1]
   if (!type) {
@@ -256,7 +267,24 @@ export default class AttachAddonCustom {
   _initBase = async () => {
     const AttachAddon = await loadAttachAddon()
     const base = new AttachAddon(this._socket, { bidirectional: this._bidirectional })
-    this._sendData = base._sendData.bind(base)
+    this._sendData = (data) => {
+      base._sendData(data)
+      if (submitsInput(data)) {
+        // Keyboard, saved passwords and automation triggers share this write.
+        // A response with its own Enter submits the same line as a typed Enter.
+        if (this._passwordPromptDetected) {
+          this._lastInputTime = Date.now()
+          this._pendingInputLength = 0
+          this._pendingInputUnknown = false
+          this._passwordPromptDetected = false
+          this.term?.parent?.onPasswordPromptCancelled?.()
+        }
+        this._lastOutputLine = ''
+        this._pendingEchoCheck = null
+        clearTimeout(this._echoCheckTimer)
+        this._echoCheckTimer = null
+      }
+    }
   }
 
   onInitialData = (callback) => {
@@ -459,13 +487,75 @@ export default class AttachAddonCustom {
     }
   }
 
-  stopOutputSuppression = (discard = true) => {
+  /**
+   * Find the first complete OSC 633 frame in a buffer and whether a cwd was
+   * reported. A bare prefix proves nothing - the frame may be split across
+   * chunks, and a prompt marker (A) alone does not carry a path.
+   *
+   * @author xiaogui
+   * @since 2026-12-07 14:30:00
+   * @param {string} buf - The decoded output buffer
+   * @returns {object|null} { start, lastEnd, hasCwd } or null
+   */
+  _findOsc633Frame = (buf) => {
+    let start = -1
+    let lastEnd = 0
+    let hasCwd = false
+    let at = buf.indexOf(OSC633_PREFIX)
+    while (at !== -1) {
+      const payloadStart = at + OSC633_PREFIX.length
+      const limit = Math.min(buf.length, payloadStart + MAX_OSC633_CARRY)
+      let end = -1
+      for (let i = payloadStart; i < limit; i++) {
+        const ch = buf[i]
+        if (ch === '\x07') { end = i + 1; break }
+        if (ch === ESC && buf[i + 1] === '\\') { end = i + 2; break }
+        if (ch < ' ' || (ch >= '\x7f' && ch <= '\x9f')) break
+      }
+      if (end !== -1) {
+        if (start === -1) start = at
+        lastEnd = end
+        const payload = buf.slice(payloadStart, end - (buf[end - 1] === '\\' ? 2 : 1))
+        if (payload.startsWith('P;Cwd=') && payload.length > 'P;Cwd='.length) {
+          hasCwd = true
+        }
+      }
+      at = buf.indexOf(OSC633_PREFIX, at + 1)
+    }
+    return start === -1 ? null : { start, lastEnd, hasCwd }
+  }
+
+  /**
+   * The tail of a buffer that may be the start of an OSC 633 frame whose
+   * rest has not arrived yet. Carried into the next chunk so a frame split
+   * at any byte boundary is still recognised.
+   *
+   * @author xiaogui
+   * @since 2026-12-07 14:30:18
+   * @param {string} buf - The decoded output buffer
+   * @returns {string} The partial frame tail
+   */
+  _osc633PartialTail = (buf) => {
+    const i = buf.lastIndexOf(OSC633_PREFIX)
+    if (i !== -1 && buf.length - i <= MAX_OSC633_CARRY) {
+      return buf.slice(i)
+    }
+    for (let n = Math.min(OSC633_PREFIX.length - 1, buf.length); n > 0; n--) {
+      if (buf.endsWith(OSC633_PREFIX.slice(0, n))) {
+        return buf.slice(buf.length - n)
+      }
+    }
+    return ''
+  }
+
+  stopOutputSuppression = (discard = true, confirmed = false) => {
     if (this.suppressTimeout) {
       clearTimeout(this.suppressTimeout)
       this.suppressTimeout = null
     }
     this._clearSuppressQuietTimer()
     this.outputSuppressed = false
+    this._osc633Carry = ''
 
     const pending = this.suppressedData
     this.suppressedData = []
@@ -482,7 +572,7 @@ export default class AttachAddonCustom {
     if (this.onSuppressionEndCallback) {
       const callback = this.onSuppressionEndCallback
       this.onSuppressionEndCallback = null
-      callback()
+      callback(confirmed)
     }
   }
 
@@ -500,7 +590,6 @@ export default class AttachAddonCustom {
   }
 
   onMsg = (ev) => {
-    this._lastDataTime = Date.now()
     if (typeof ev.data === 'string') {
       try {
         const msg = JSON.parse(ev.data)
@@ -511,7 +600,8 @@ export default class AttachAddonCustom {
           // serial line status, see session/serial-control.jsx
           'serial-event',
           // how the pty ended, consumed by the terminal component
-          'session-exit'
+          'session-exit',
+          'local-cwd'
         ]
         if (controlActions.includes(msg.action)) {
           return
@@ -519,6 +609,7 @@ export default class AttachAddonCustom {
       } catch (e) {}
     }
 
+    this._lastDataTime = Date.now()
     this.writeToTerminal(ev.data)
   }
 
@@ -534,19 +625,20 @@ export default class AttachAddonCustom {
     /contraseña[:\]]\s*$/i
   ]
 
-  _checkPasswordPrompt = (str) => {
+  _passwordPromptLine = (str) => {
     // Extract last non-empty line from the output
     const lines = str.split(/\r?\n|\r/)
+    lines[0] = this._lastOutputLine + lines[0]
+    // The pty can split even the word "Password" between two messages.
+    // Keep a bounded tail of the unfinished line, including its whitespace.
+    this._lastOutputLine = lines[lines.length - 1].slice(-1024)
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i].trim()
       if (line) {
-        this._lastOutputLine = line
-        break
+        return AttachAddonCustom.passwordPromptPatterns.some(p => p.test(line)) ? lines[i] : ''
       }
     }
-    return AttachAddonCustom.passwordPromptPatterns.some(
-      p => p.test(this._lastOutputLine)
-    )
+    return ''
   }
 
   _onEchoCheckTimeout = () => {
@@ -559,6 +651,7 @@ export default class AttachAddonCustom {
       // Server sent data back while we were waiting → echo is ON → not password
       if (str.includes(this._pendingEchoCheck.char)) {
         this._passwordPromptDetected = false
+        this._lastOutputLine = ''
         clearTimeout(this._echoCheckTimer)
         this._pendingEchoCheck = null
         this._echoCheckTimer = null
@@ -695,72 +788,70 @@ export default class AttachAddonCustom {
       }
     }
 
-    if (this.outputSuppressed) {
-      if (this._suppressSilent) {
-        // A silent window (the session heartbeat) writes nothing at all.
-        //
-        // The heartbeat wakes the shell up, and the shell answers with a
-        // full prompt redraw: the echoed newline, the shell integration
-        // report and the prompt text. Writing any part of it shows a second
-        // prompt on the screen - that is the "keepalive adds a line every
-        // few seconds" artefact - so the whole redraw is dropped.
-        //
-        // The window ends as soon as the redraw is over. The prompt text
-        // that follows the report is the marker for that; when it has not
-        // arrived yet the window waits for the output to go quiet, because
-        // the report and the prompt text are separate writes and can land
-        // in different chunks.
-        const tail = this.shellIntegrationTail(str)
-        if (tail === null || tail.length === 0) {
-          this._armSuppressQuietTimer()
-          return
-        }
-        this.stopOutputSuppression(true)
+    let tapData = str
+    // Upstream: a password prompt arriving inside a suppression window must
+    // stay visible and end the window unconfirmed - a recovery Enter would
+    // submit an empty password. Return the complete prompt line so a prompt
+    // split across chunks ("Pass" + "word: ") is recognised.
+    const passwordLine = this._passwordPromptLine(str)
+    if (passwordLine && !this._passwordPromptDetected) {
+      this._passwordPromptDetected = true
+      term.parent?.startupQueue?.pauseForPassword(this)
+      setTimeout(() => {
+        if (this._passwordPromptDetected) this.term?.parent?.onPasswordPromptDetected?.()
+      }, 100)
+      if (this.suppressTimeout) {
+        if (this.outputSuppressed) tapData = passwordLine
+        this.stopOutputSuppression(false)
+      }
+    }
+    if (this.outputSuppressed && this._suppressSilent) {
+      // A silent window (the session heartbeat) writes nothing at all.
+      //
+      // The heartbeat wakes the shell up, and the shell answers with a
+      // full prompt redraw: the echoed newline, the shell integration
+      // report and the prompt text. Writing any part of it shows a second
+      // prompt on the screen - that is the "keepalive adds a line every
+      // few seconds" artefact - so the whole redraw is dropped.
+      //
+      // The window ends as soon as the redraw is over. The prompt text
+      // that follows the report is the marker for that; when it has not
+      // arrived yet the window waits for the output to go quiet, because
+      // the report and the prompt text are separate writes and can land
+      // in different chunks.
+      const tail = this.shellIntegrationTail(str)
+      if (tail === null || tail.length === 0) {
+        this._armSuppressQuietTimer()
         return
       }
-      // A shell integration sequence can straddle two TCP chunks. The tail
-      // of the previous chunk is prepended here so the sequence is seen
-      // whole - otherwise the introducer is never found, the window stays
-      // open until the timeout and the directory report is dropped with
-      // the discarded buffer.
-      const pending = this._suppressTail || ''
-      this._suppressTail = ''
-      const combined = pending + str
-      const oscIdx = this.indexOfShellIntegration(combined)
-      if (oscIdx !== -1) {
-        // Shell integration is confirmed active. The pty often coalesces the
-        // tail of the echoed injection command and the first OSC 633 output
-        // into one chunk, so write only from the first OSC sequence on —
-        // everything before it is echo and stays hidden. A leading newline
-        // keeps the fresh prompt off the injection-time prompt line.
-        const leading = this._suppressLeadingNewline ? '\r\n' : ''
-        this.stopOutputSuppression(true)
-        this._enqueueWrite(leading + combined.slice(oscIdx))
-        return
-      }
-      // Keep an unfinished escape sequence for the next chunk.
-      const tailStart = this.findIncompleteSequenceStart(combined)
-      if (tailStart !== -1) {
-        this._suppressTail = combined.slice(tailStart)
-      }
-      // Bounded: a slow login banner or a chatty MOTD during the injection
-      // window must not buffer without limit while output is hidden.
-      if (this.suppressedChars < MAX_SUPPRESSED_CHARS) {
-        this.suppressedChars += str.length
-        this.suppressedData.push(data)
-      }
+      this.stopOutputSuppression(true)
       return
     }
 
-    // Prompt/echo detection runs per chunk (cheap) so password prompts and
-    // shell integration are still detected promptly.
-    this._handleEchoDetection(str)
-    if (this._checkPasswordPrompt(str) && !this._passwordPromptDetected) {
-      this._passwordPromptDetected = true
-      // Show password dropdown immediately after terminal renders the prompt
-      setTimeout(() => {
-        this.term?.parent?.onPasswordPromptDetected?.()
-      }, 100)
+    if (this.suppressTimeout) {
+      const buf = this._osc633Carry + str
+      const frame = this._findOsc633Frame(buf)
+      this._osc633Carry = this._osc633PartialTail(frame ? buf.slice(frame.lastEnd) : buf)
+      const wasHidden = this.outputSuppressed
+      if (frame?.hasCwd || (frame && !this.onSuppressionEndCallback)) {
+        this.stopOutputSuppression(true, frame.hasCwd)
+      }
+      if (frame && wasHidden) {
+        // Show the prompt immediately. Fish writes A before its cwd report,
+        // which can arrive in a later chunk within the same deadline.
+        this.outputSuppressed = false
+        this.suppressedData = []
+        this.suppressedChars = 0
+        this._enqueueWrite('\r\n' + buf.slice(frame.start))
+        return
+      }
+      if (wasHidden) {
+        if (this.suppressedChars < MAX_SUPPRESSED_CHARS) {
+          this.suppressedChars += str.length
+          this.suppressedData.push(str)
+        }
+        return
+      }
     }
 
     // Coalesce the actual write (see _enqueueWrite). notifyOnData /
@@ -771,7 +862,7 @@ export default class AttachAddonCustom {
     if (this._dataTaps.size) {
       for (const fn of this._dataTaps) {
         try {
-          fn(str)
+          fn(tapData)
         } catch (e) {
           console.error('[dataTap]', e)
         }
@@ -865,8 +956,9 @@ export default class AttachAddonCustom {
     term.write(data, this._recordLineBaseline)
     // Notify parent that the terminal buffer has been updated (echo received),
     // once per flush instead of once per chunk.
-    term?.parent?.notifyOnData()
-    term?.parent?.onTerminalWrite?.()
+    term.parent?.onOutputActivity?.(this._lastFlushTime, this._lastInputTime, data.length)
+    term.parent?.notifyOnData()
+    term.parent?.onTerminalWrite?.()
   }
 
   // Best-effort bookkeeping of what sits on the current command line. Only
@@ -901,21 +993,10 @@ export default class AttachAddonCustom {
     this._lastInputTime = Date.now()
     this._trackPendingInput(data)
     // Start echo detection when password prompt is suspected
-    if (this._passwordPromptDetected && !this._pendingEchoCheck && data !== '\r' && data !== '\n' && data !== '\x03') {
+    if (this._passwordPromptDetected && !this._pendingEchoCheck && !submitsInput(data)) {
       this._pendingEchoCheck = { char: data, time: Date.now() }
       clearTimeout(this._echoCheckTimer)
       this._echoCheckTimer = setTimeout(this._onEchoCheckTimeout, 200)
-    }
-    // Reset password state on Enter or Ctrl+C
-    if (data === '\r' || data === '\n' || data === '\x03') {
-      if (this._passwordPromptDetected) {
-        this.term?.parent?.onPasswordPromptCancelled?.()
-      }
-      this._passwordPromptDetected = false
-      this._lastOutputLine = ''
-      this._pendingEchoCheck = null
-      clearTimeout(this._echoCheckTimer)
-      this._echoCheckTimer = null
     }
     this._sendData(data)
   }
@@ -956,6 +1037,8 @@ export default class AttachAddonCustom {
     }
     const info = this._readInputLine()
     this._lineBaseline = info ? { row: info.row, length: info.text.length } : null
+    const queue = this.term?.parent?.startupQueue
+    if (queue?.pausedForPassword === this) queue.onOutputParsed(this)
   }
 
   // Would writing \n to the PTY submit something the user did not submit?
@@ -989,7 +1072,7 @@ export default class AttachAddonCustom {
   }
 
   _checkKeepalive = () => {
-    if (this.outputSuppressed) {
+    if (this.suppressTimeout || this.outputSuppressed) {
       return
     }
     // The keepalive makes the server write a newline to the PTY, which would

@@ -30,7 +30,8 @@ const makeAddon = ({ holdInitialData = false, autoEndSuppression = true } = {}) 
       addon.endSuppression = () => {
         addon.outputSuppressed = false
         if (onEnd) {
-          onEnd()
+          // autoEndSuppression simulates the shell confirming via OSC 633
+          onEnd(true)
         }
       }
       if (autoEndSuppression) {
@@ -140,12 +141,12 @@ describe('startup queue', () => {
     queue.runInitScript()
     await tick()
 
-    // Three things are typed: the integration script, the fresh prompt that
-    // makes the shell report its working directory, and then the script.
-    assert.equal(addon.sent.length, 3)
+    // Two things are typed: the integration script and then the script.
+    // Upstream 6.3.6 reports cwd from the injection's own prompt hook, so
+    // no extra Enter is needed here.
+    assert.equal(addon.sent.length, 2)
     assert.match(addon.sent[0], /ELECTERM_SHELL_INTEGRATION/)
-    assert.equal(addon.sent[1], '\r')
-    assert.equal(addon.sent[2], 'ls\r')
+    assert.equal(addon.sent[1], 'ls\r')
     assert.equal(queue.shellInjected, true)
 
     // a second request is a no-op

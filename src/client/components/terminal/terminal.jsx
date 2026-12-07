@@ -25,6 +25,7 @@ import DropFileModal from './drop-file-modal.jsx'
 import TerminalSelectText from './terminal-select-text.jsx'
 import { StartupQueue } from './startup-queue.js'
 import { detectRemoteShell } from './shell-detect.js'
+import { hasStartupPrompt } from './idle-shell.js'
 import { shortcutExtend, shortcutDescExtend } from '../shortcuts/shortcut-handler.js'
 import { applyMixins } from './mixins/index.js'
 import { initMixin } from './mixins/term-init.js'
@@ -35,6 +36,7 @@ import { socketMixin } from './mixins/term-socket.js'
 import { clearNeedsInteractiveInput } from './interactive-prompt-state.js'
 import { configMixin } from './mixins/term-config.jsx'
 import { contextMenuMixin } from './mixins/term-context-menu.jsx'
+import { viewPauseMixin } from './mixins/term-view-pause.js'
 import { contentMixin } from './mixins/term-content.js'
 import { logMixin } from './mixins/term-log.jsx'
 import { touchMixin } from './mixins/term-touch.js'
@@ -59,6 +61,7 @@ const mixins = [
   configMixin,
   contextMenuMixin,
   contentMixin,
+  viewPauseMixin,
   logMixin,
   touchMixin,
   fileDropMixin,
@@ -70,8 +73,10 @@ class Term extends Component {
     super(props)
     applyMixins(this, mixins)
     this.state = {
-      loading: false,
+      loading: true,
+      reattaching: false,
       hasSelection: false,
+      viewPaused: false,
       saveTerminalLogToFile: !!this.props.config.saveTerminalLogToFile,
       addTimeStampToTermLog: !!this.props.config.addTimeStampToTermLog,
       logPath: this.props.config.sessionLogPath || createDefaultLogPath(),
@@ -104,6 +109,7 @@ class Term extends Component {
     // Owns the shell integration injection + cd + runScripts sequence.
     this.startupQueue = new StartupQueue(this, {
       detectRemoteShell,
+      hasStartupPrompt,
       onInjectionFailed: () => this.onShellIntegrationFailed()
     })
   }
@@ -142,6 +148,10 @@ class Term extends Component {
   // Config keys that cannot be applied by a re-render - they are pushed into
   // the live xterm options instead.
   terminalConfigProps = [
+    {
+      name: 'scrollOnEraseInDisplay',
+      type: 'glob'
+    },
     {
       name: 'rightClickSelectsWord',
       type: 'glob'
@@ -233,12 +243,12 @@ class Term extends Component {
       console.error(e)
       this.handleError({ message: e.message })
     })
-    if (this.props.tab.enableSsh === false) {
-      this.props.tab.pane = paneMap.fileManager
-    }
   }
 
-  componentDidUpdate (prevProps) {
+  componentDidUpdate (prevProps, prevState) {
+    if (prevState.viewPaused !== this.state.viewPaused) {
+      this.onViewPausedChange?.()
+    }
     const shouldChange = (
       prevProps.currentBatchTabId !== this.props.currentBatchTabId &&
       this.props.tab.id === this.props.currentBatchTabId &&
@@ -300,11 +310,14 @@ class Term extends Component {
   }
 
   componentWillUnmount () {
+    this.fileSessionLifetime?.abort()
+    this._openSuggestionsDebounced?.cancel()
     // Renderer lifecycle first: it must stop reacting (and stop holding the
     // GPU context) before the terminal and socket it only borrows go away.
     // Only renderer resources are released here: socket.close() and
     // term.dispose() stay in the existing cleanup below.
     this.onClose = true
+    this.disposePausedView()
     this.rendererLifecycleReady = false
     this.webglCircuitDisposable?.dispose?.()
     this.webglCircuitDisposable = null
@@ -483,7 +496,8 @@ class Term extends Component {
     const prps3 = {
       id: this.getDomId(),
       ref: this.domRef,
-      className: 'absolute term-wrap-2',
+      inert: this.state.viewPaused || loading,
+      className: classnames('absolute term-wrap-2', { 'terminal-view-paused': this.state.viewPaused }),
       style: {
         left: 0,
         top: 0,
@@ -506,7 +520,7 @@ class Term extends Component {
       totalLines: this.state.totalLines,
       height
     }
-    const spin = loading ? <Spin className='loading-wrapper' spinning={loading} /> : null
+    const spin = loading || this.state.reattaching ? <Spin className='loading-wrapper' /> : null
     return (
       <Dropdown {...dropdownProps}>
         <div
@@ -515,6 +529,12 @@ class Term extends Component {
           <div
             {...prps3}
           />
+          {this.state.viewPaused && (
+            <div
+              ref={this.mountPausedView}
+              className='terminal-paused-view'
+            />
+          )}
           <NormalBuffer
             lines={this.state.lines}
             close={this.closeNormalBuffer}
@@ -537,6 +557,7 @@ class Term extends Component {
             terminalInput={this.term?.textarea}
             stopped={this.state.sessionStopped}
             countdown={this.state.reconnectCountdown}
+            reloadLabel={this.sharedOpenFailed ? e('newSsh') : undefined}
             reloadShortcut={this.getShortcut('app_reloadCurrentTab')}
             closeShortcut={this.getShortcut('app_closeCurrentTab')}
             onReload={this.handleReloadStoppedSession}

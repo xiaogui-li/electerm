@@ -27,6 +27,7 @@ import {
   textTerminalBgValue
 } from '../../common/constants'
 import { isAIDisabled } from '../../common/ai-feature'
+import { AgentApproval } from '../ai/agent-approval'
 import { ConfigProvider } from 'antd'
 import { NotificationContainer } from '../common/notification'
 import RightSidePanel from '../side-panel-r/side-panel-r'
@@ -41,6 +42,7 @@ import InputContextMenu from '../common/input-context-menu'
 import WorkspaceSaveModal from '../tabs/workspace-save-modal'
 import BookmarkFromHistoryModal from '../bookmark-form/bookmark-from-history-modal'
 import AutoSync from '../setting-sync/auto-sync'
+import { TransferConfirmation } from '../setting-sync/transfer-confirmation'
 import BatchOpRunner from '../batch-op/batch-op-runner'
 import UnixTimestampTooltip from '../terminal/unix-timestamp-tooltip'
 import ImportProgress from '../common/import-progress.jsx'
@@ -53,12 +55,12 @@ import ShortcutBarEntry from '../terminal/shortcut-bar-entry'
 import LazyBoundary from '../common/lazy-boundary'
 import { isRemoteMonitorBarVisible } from '../remote-monitor/visibility'
 import '../../common/fs.js'
+import installAutoCapitalizeOff from '../../common/input-autocapitalize.js'
 import { initWidgetStyleHost } from '../../common/widget-style-host'
 import './term-fullscreen.styl'
 
 const Resolutions = lazy(() => import('../rdp/resolution-edit'))
 const InfoModal = lazy(() => import('../sidebar/info-modal.jsx'))
-const AIConfigModal = lazy(() => import('../ai/ai-config-modal'))
 // window opacity is electron-only: lazy so the web app never loads the chunk
 const Opacity = lazy(() => import('../common/opacity'))
 
@@ -118,6 +120,9 @@ export default auto(function Index (props) {
       if (e.pointerType === 'mouse') {
         store.isTouchDevice = false
       } else if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+        // same modality switch that sets store.isTouchDevice: install here,
+        // before a tap on an input focuses it and iOS picks its keyboard mode
+        installAutoCapitalizeOff()
         store.isTouchDevice = true
       }
     }
@@ -164,8 +169,7 @@ export default auto(function Index (props) {
     'not-mac': !isMac,
     'is-win': isWin,
     // The left sidebar dock is desktop-only (see sidebar/index.jsx). This
-    // class drives the docked-layout CSS — the footer's left offset and the
-    // sidebar panel's top padding — so it has to follow the same gate as the
+    // class drives the docked-layout CSS, so it has to follow the same gate as the
     // layout maths in layout.jsx, or a pin persisted from a desktop session
     // would restyle the mobile layout.
     pinned: pinned && !store.isMobile,
@@ -186,6 +190,7 @@ export default auto(function Index (props) {
   const ext1 = {
     className: cls,
     style: {
+      '--tabs-height': store.tabsHeight + 'px',
       '--left-side-bar-width': store.leftSideBarWidth + 'px',
       '--footer-stack-height': `${footerHeight + (remoteMonitorBarVisible ? remoteMonitorBarHeight : 0)}px`
     }
@@ -233,7 +238,6 @@ export default auto(function Index (props) {
       'showModal',
       'showInfoModal',
       'openedSideBar',
-      'height',
       'settingTab',
       'settingItem',
       'isSyncingSetting',
@@ -256,7 +260,6 @@ export default auto(function Index (props) {
   const infoModalProps = {
     ...pick(store, [
       'infoModalTab',
-      'showInfoModal',
       'commandLineHelp'
     ]),
     installSrc,
@@ -292,11 +295,10 @@ export default auto(function Index (props) {
   }
   const aiChatProps = {
     aiChatHistory: store.aiChatHistory,
-    config,
+    activeAIConfig: store.activeAIConfig,
     selectedTabIds: store.batchInputSelectedTabIds,
     tabs: store.getTabs(),
     activeTabId: store.activeTabId,
-    showAIConfig: store.showAIConfig,
     rightPanelTab,
     agentRunning: store.agentRunning,
     aiContextInfo: store.aiContextInfo,
@@ -305,6 +307,7 @@ export default auto(function Index (props) {
     showChatSessions: store.showChatSessions
   }
   const cmdSuggestionsProps = {
+    activeTabId: store.activeTabId,
     suggestions: store.terminalCommandSuggestions
   }
   return (
@@ -395,6 +398,8 @@ export default auto(function Index (props) {
         <ConnectionHoppingWarning {...warningProps} />
         <TerminalCmdSuggestions {...cmdSuggestionsProps} />
         <TransferQueue />
+        <TransferConfirmation />
+        {!isAIDisabled() && <AgentApproval />}
         <AutoSync config={config} />
         <WorkspaceSaveModal store={store} />
         <BookmarkFromHistoryModal />
@@ -407,13 +412,6 @@ export default auto(function Index (props) {
         <BatchOpRunner />
         <ImportProgress />
         <ShortcutBarEntry store={store} />
-        {!isAIDisabled() && store.showAIConfigModal && (
-          <LazyBoundary>
-            <Suspense fallback={null}>
-              <AIConfigModal store={store} />
-            </Suspense>
-          </LazyBoundary>
-        )}
         <UnixTimestampTooltip />
       </div>
     </ConfigProvider>

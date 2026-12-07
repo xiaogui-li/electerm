@@ -1,6 +1,7 @@
 /**
  * Generic form renderer driven by config (flattened path)
  */
+import { sshFormValues, syncSavedSshIdentity } from '../../common/ssh-auth-fields.js'
 import React, { useEffect, useState, useRef } from 'react'
 import { Form, Tabs } from 'antd'
 import message from '../common/message'
@@ -15,7 +16,6 @@ import {
 } from '../../common/constants'
 import copy from 'json-deep-copy'
 import generate from '../../common/uid'
-import runIdle from '../../common/run-idle'
 import getInitItem from '../../common/init-setting-item'
 import testCon from '../../common/test-connection'
 import getProxy from '../../common/get-proxy'
@@ -47,6 +47,7 @@ export default function FormRenderer ({ config, props, onForm }) {
     const init = config.initValues(props)
     form.resetFields()
     form.setFieldsValue(init)
+    setAuthType(init.authType || authTypeMap.password)
   }, [
     props.currentBookmarkGroupId,
     props.formData?.id,
@@ -102,9 +103,7 @@ export default function FormRenderer ({ config, props, onForm }) {
     if (!obj.id.startsWith(newBookmarkIdPrefix)) {
       const tar = copy(obj)
       delete tar.id
-      runIdle(() => {
-        editItem(obj.id, tar, settingMap.bookmarks)
-      })
+      editItem(obj.id, tar, settingMap.bookmarks)
       updateBookmarkGroups(
         obj,
         categoryId
@@ -114,9 +113,7 @@ export default function FormRenderer ({ config, props, onForm }) {
       }
     } else {
       obj.id = generate()
-      runIdle(() => {
-        addItem(obj, settingMap.bookmarks)
-      })
+      addItem(obj, settingMap.bookmarks)
       updateBookmarkGroups(
         obj,
         categoryId
@@ -171,10 +168,7 @@ export default function FormRenderer ({ config, props, onForm }) {
     if (res.enableSsh === false && res.enableSftp === false) {
       return message.warning('SSH and SFTP all disabled')
     }
-    const obj = {
-      ...props.formData,
-      ...res
-    }
+    const obj = config.key === 'ssh' ? sshFormValues(form, res, props.formData) : { ...props.formData, ...res }
     if (!obj.terminalBackground?.terminalBackgroundImagePath) {
       delete obj.terminalBackground
     }
@@ -182,6 +176,7 @@ export default function FormRenderer ({ config, props, onForm }) {
       return test(obj)
     }
     if (evt && evt !== 'connect') {
+      if (config.key === 'ssh') syncSavedSshIdentity(form, obj)
       submit(evt, obj)
     }
     if (evt !== 'save' && evt !== 'saveAndCreateNew') {
@@ -191,6 +186,7 @@ export default function FormRenderer ({ config, props, onForm }) {
         // remember which bookmark this session came from: the tab is a copy of
         // it, so anything bookmark-owned (watchers, credentials) has to be able
         // to write back to the original
+        ...(obj.id && !obj.id.startsWith(newBookmarkIdPrefix) && { from: settingMap.bookmarks }),
         srcId: obj.id,
         ...newTerm(true, true),
         batch: window.openTabBatch ?? window.store.currentLayoutBatch

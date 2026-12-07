@@ -18,8 +18,9 @@ const modeDirectoryValue = 0o040000
 const modeSymbolicValue = 0o120000
 
 class Sftp extends TerminalBase {
-  connect (initOptions) {
-    return this.remoteInitSftp(initOptions)
+  async connect (initOptions, { returnAccount } = {}) {
+    const result = await this.remoteInitSftp(initOptions)
+    return returnAccount ? { username: this.client.config.username } : result
   }
 
   applySshFsOverride = (sshFs) => {
@@ -51,12 +52,11 @@ class Sftp extends TerminalBase {
   }
 
   async remoteInitSftp (initOptions) {
+    if (this.closed) throw new Error('SFTP session closed')
     this.initOptions = initOptions
     this.transfers = {}
     const terminalInst = globalState.getSession(initOptions.terminalId)
-    const {
-      conn
-    } = terminalInst
+    const conn = terminalInst.sessionChannels?.client || terminalInst.conn
     this.client = conn
     this.enableSsh = initOptions.enableSsh
     try {
@@ -68,8 +68,13 @@ class Sftp extends TerminalBase {
           resolve(sftp)
         })
       })
+      if (this.closed) {
+        sftp.end()
+        throw new Error('SFTP session closed')
+      }
       this.sftp = sftp
     } catch (err) {
+      if (this.closed) throw err
       this.initSshFsFallback(conn)
     }
 
@@ -78,6 +83,8 @@ class Sftp extends TerminalBase {
   }
 
   kill () {
+    if (this.closed) return
+    this.closed = true
     const keys = Object.keys(this.transfers || {})
     for (const k of keys) {
       const jj = this.transfers[k]
@@ -420,8 +427,8 @@ class Sftp extends TerminalBase {
             type: typeByMode || longname.substr(0, 1) || '-',
             name: filename,
             size,
-            modifyTime: mtime ? mtime * 1000 : undefined,
-            accessTime: atime ? atime * 1000 : undefined,
+            modifyTime: Number.isFinite(mtime) ? mtime * 1000 : undefined,
+            accessTime: Number.isFinite(atime) ? atime * 1000 : undefined,
             mode,
             rights: {
               user: longname.substr(1, 3).replace(reg, ''),

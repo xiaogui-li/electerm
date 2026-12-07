@@ -10,7 +10,7 @@ const bookmarkSchema = {
     passphrase: 'string - passphrase for private key/certificate',
     certificate: 'string - certificate content, takes priority over certificatePath',
     certificatePath: 'string - path of the certificate file to read, ignored when certificate content is set',
-    authType: 'string - auth type (password|privateKey|profiles), when have profile, should be profiles',
+    authType: 'string - credential editor tab (password|privateKey|profiles), when have profile, should be profiles',
     profile: 'string - profile id to reuse saved auth',
     title: 'string - bookmark title',
     description: 'string - bookmark description',
@@ -18,11 +18,15 @@ const bookmarkSchema = {
     startDirectoryLocal: 'string - local starting directory',
     enableSsh: 'boolean - enable ssh, default is true',
     enableSftp: 'boolean - enable sftp, default is true',
+    disableRemoteMonitoring: 'boolean - Disable remote metrics and custom watchers for this SSH bookmark(some old device do no support), default is false',
     sshTunnels: 'array - ssh tunnel definitions (see sshTunnels items)',
     connectionHoppings: 'array - connection hopping definitions',
+    agentIdentity: 'string - optional OpenSSH public key or SHA256 fingerprint for agent authentication',
     useSshAgent: 'boolean - use SSH agent, default is true',
     sshAgent: 'string - ssh agent path',
     agentForward: 'boolean - enable SSH agent forwarding (like ssh -A, needed to hop through a jump/bastion host), requires SSH agent, default is false',
+    kex: 'array - key exchange algorithms in preference order',
+    hmac: 'array - MAC algorithms in preference order',
     serverHostKey: 'array - server host key algorithms',
     cipher: 'array - cipher list',
     compress: 'array - compression algorithms (zlib@openssh.com, zlib, none)',
@@ -36,7 +40,7 @@ const bookmarkSchema = {
     term: 'string - terminal type, default is xterm-256color, required',
     displayRaw: 'boolean - display raw output, default is false',
     encode: 'string - charset, default is utf8',
-    envLang: 'string - ENV LANG, default is en_US.UTF-8',
+    envLang: 'string - SSH LANG, empty string uses the remote locale, default is en_US.UTF-8',
     setEnv: 'string - environment variables, format: `KEY1=VALUE1 KEY2=VALUE2`',
     keepaliveMode: 'string - session heartbeat (the heart icon in the toolbar): "inherit" (follow the global setting, default), "on" or "off"',
     color: 'string - tag color, like #000000',
@@ -183,7 +187,7 @@ const bookmarkSchema = {
 }
 
 export function buildPrompt (description) {
-  const lang = window.store.config.languageAI || window.store.getLangName()
+  const lang = window.store.activeAIConfig?.languageAI || window.store.getLangName()
   const schemaDescription = Object.entries(bookmarkSchema)
     .map(([type, fields]) => {
       const fieldList = Object.entries(fields)

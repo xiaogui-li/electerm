@@ -1,7 +1,7 @@
 
 .tabs
   position relative
-  height 36px
+  height var(--tabs-height)
   overflow hidden
   background var(--main-dark)
   z-index 12
@@ -13,9 +13,6 @@
 .not-system-ui.is-mac.not-webapp .layout-item.v1
   .tabs-inner
     margin-left 72px
-.not-system-ui.is-mac.not-webapp.pinned .layout-item.v1
-  .tabs-inner
-    margin-left 0
 .not-system-ui.not-mac.not-webapp
   .tabs-extra
     right 96px
@@ -36,7 +33,7 @@
   padding 0
   margin-top 0
   display inline-block
-  height 36px
+  height var(--tabs-height)
   overflow-x scroll
   overflow-y hidden
 
@@ -44,11 +41,29 @@
   z-index 3
   width max-content
 .tabs-row
+  --tab-curve 6px
   width max-content
+  padding-left var(--tab-curve)
   white-space nowrap
   // Reserve the inline add button's width when it moves to the toolbar.
   &.overflow
     padding-right 22px
+  .tab.active
+    z-index 1
+    border-radius var(--tab-curve) var(--tab-curve) 0 0
+    // Keep ::after available for the drag insertion marker.
+    &::before
+      content ''
+      position absolute
+      pointer-events none
+      bottom 0
+      left calc(0px - var(--tab-curve))
+      right calc(0px - var(--tab-curve))
+      height var(--tab-curve)
+      background-image radial-gradient(circle at top left, transparent calc(var(--tab-curve) - 0.5px), var(--main) var(--tab-curve)), radial-gradient(circle at top right, transparent calc(var(--tab-curve) - 0.5px), var(--main) var(--tab-curve))
+      background-position left bottom, right bottom
+      background-size var(--tab-curve) 100%
+      background-repeat no-repeat
 .tab
   display inline-block
   vertical-align middle

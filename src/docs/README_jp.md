@@ -18,6 +18,7 @@
 
 <p>
   <a href="https://electerm.org">ホームページ / ダウンロード</a> ·
+  <a href="https://docs.electerm.org">ドキュメント</a> ·
   <a href="https://theme.electerm.org">テーマ</a> ·
   <a href="https://github.com/electerm/electerm-web-docker">Docker</a> ·
   <a href="https://demo.electerm.org">オンラインデモ</a> ·
@@ -39,6 +40,26 @@
 ## スポンサー
 
 <div align="center">
+  <a href="https://console.x6.ai/register?code=5LRJSi67">
+    <img src="https://github.com/electerm/electerm-resource/blob/master/static/images/x6-ai.png?raw=true" alt="x6.ai" width="210" height="84" />
+  </a>
+</div>
+
+x6.ai では、1 つの API キーで Claude、GPT、Gemini、Grok、中国の主要モデルを含む 100 種類以上のモデルを利用できます。キャッシュヒット率は 91% 以上を保証しています。クライアントをダウンロードしてログインするだけで、設定は不要です。会員プランは月額 5 米ドルからで、Alipay、Visa、Mastercard に対応しています。[専用リンク](https://console.x6.ai/register?code=5LRJSi67)から登録すると、20% オフと 10% オフのクーポンがもらえます。
+
+----
+
+<div align="center">
+  <a href="https://www.shengsuanyun.com/zh/?from=Electerm">
+    <img src="https://github.com/electerm/electerm-resource/blob/master/static/images/shengsuanyun.png?raw=true" alt="胜算云" width="210" />
+  </a>
+</div>
+
+Electerm をご支援くださっている胜算云に感謝します。胜算云は AI ネイティブなチーム向けに、Claude、ChatGPT、Gemini をはじめとする中国国内外の大規模言語モデルやマルチメディアモデルを、単一の API から従量課金で利用できるサービスを提供しています。規約に準拠した API を使用し、リバースエンジニアリングやリソースの過剰な分配を排除しています。企業向けには、チームのコスト・権限管理、インテリジェントルーティング、セキュリティ対策、持ち込み API キー（BYOK）の管理に対応したゲートウェイを個別に構築できます。請求書の発行にも対応しています。[こちらから新規登録](https://www.shengsuanyun.com/zh/?from=Electerm)すると、5 人民元分のトライアルクレジットを受け取れます。
+
+----
+
+<div align="center">
   <a href="https://www.packyapi.ai/register?aff=DOZI">
     <img src="https://github.com/electerm/electerm-resource/blob/master/static/images/packy-api.png?raw=true" alt="PackyCode" width="210" />
   </a>
@@ -50,7 +71,7 @@
 
 <div align="center">
 
-<a href="https://www.infistar.cc/register?aff=4R4JT29X&ref_source=link"><img align="middle" src="https://github.com/electerm/electerm-resource/blob/master/static/images/infistar-wordmark.png?raw=true" alt="Infistar" height="40" /></a>&nbsp;&nbsp;&nbsp;<a href="https://www.digitalocean.com/?refcode=c10bcb28b846&utm_campaign=Referral_Invite&utm_medium=Referral_Program&utm_source=badge"><img align="middle" src="https://web-platforms.sfo2.cdn.digitaloceanspaces.com/WWW/Badge%202.svg" alt="DigitalOcean Referral Badge" /></a>
+<a href="https://trymorse.ai/inference?src=aff-electerm"><img align="middle" src="https://github.com/electerm/electerm-resource/blob/master/static/images/trymorse.png?raw=true" alt="Morse" width="180" /></a>&nbsp;&nbsp;&nbsp;<a href="https://www.infistar.cc/register?aff=4R4JT29X&ref_source=link"><img align="middle" src="https://github.com/electerm/electerm-resource/blob/master/static/images/infistar-wordmark.png?raw=true" alt="Infistar" height="40" /></a>&nbsp;&nbsp;&nbsp;<a href="https://www.digitalocean.com/?refcode=c10bcb28b846&utm_campaign=Referral_Invite&utm_medium=Referral_Program&utm_source=badge"><img align="middle" src="https://web-platforms.sfo2.cdn.digitaloceanspaces.com/WWW/Badge%202.svg" alt="DigitalOcean Referral Badge" /></a>
 
 </div>
 
@@ -82,6 +103,8 @@
 
 - Mac ユーザーの場合: `brew install --cask electerm`
 - snap の場合: `sudo snap install electerm --classic`
+- Fedora 44（x86_64 または aarch64）と Fedora 45（x86_64）では、`sudo dnf copr enable zxdong262/electerm` で [electerm の Copr リポジトリ](https://copr.fedorainfracloud.org/coprs/zxdong262/electerm/)を有効にし、`sudo dnf install electerm` でインストールします。
+- Linux の `tar.gz` 版を手動でダウンロードした場合は、展開前にアーカイブの SHA-256 が公式リリースページの値と一致することを確認してください。展開先で `./electerm` を実行します。ユーザー名前空間の利用が制限されている場合、ランチャーは管理者の承認を求め、同梱の Chromium サンドボックスヘルパーをオフラインでインストールします。
 - 一部の Linux ディストリビューションでは、OS 標準のアプリストアから入手できます(Ubuntu, Deepin, Mint...)。
 - 一部の Linux OS では `rpm`、`deb`、`snap` 版が動作しない場合があります。その場合は `tar.gz` または `.appImage` 版をお試しください。
 - Windows ユーザーは [Windows ストア](https://www.microsoft.com/store/apps/9NCN7272GTFF)からインストールできます。コマンドラインインストーラーの [winget](https://github.com/microsoft/winget-cli) や [scoop](https://github.com/lukesampson/scoop) もおすすめです:

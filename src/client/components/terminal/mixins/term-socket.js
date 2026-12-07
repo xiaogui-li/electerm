@@ -12,12 +12,13 @@ import {
 import getProxy from '../../../common/get-proxy.js'
 import { credentialsFromProvider, connectedToProvider } from '../../../common/credential-provider.jsx'
 import { credentialOptions } from '../../../common/credential-provider-utils.js'
-import { refs } from '../../common/ref.js'
+import { refs, sharedSshRequests } from '../../common/ref.js'
 import { createTerm, resizeTerm } from '../terminal-apis.js'
 import { ZmodemClient } from '../zmodem-client.js'
 import { TrzszClient } from '../trzsz-client.js'
 import { XmodemClient } from '../xmodem-client.js'
-import { loadWebLinksAddon } from '../xterm-loader.js'
+import { loadAttachAddon, loadWebLinksAddon } from '../xterm-loader.js'
+import { openTerminalSocket, releaseSession } from '../terminal-transport.js'
 import { KeywordHighlighterAddon } from '../highlight-addon.js'
 import {
   createTerminalReloadState,
@@ -29,6 +30,7 @@ import {
   clearNeedsInteractiveInput
 } from '../interactive-prompt-state.js'
 import { decideSessionEnd } from '../session-end.js'
+import { openBookmarkSession } from '../../../common/bookmark-password.js'
 import getSourceBookmark from '../../../common/get-source-bookmark.js'
 
 // Expands \n \t \r \\ and \xHH hex byte escapes, used to let users type
@@ -103,7 +105,6 @@ export const socketMixin = {
       displayRaw,
       id
     } = tab
-    const { savePassword } = this.state
     const termType = type
     const extra = this.props.sessionOptions
     // A fresh attempt: any "needs input" mark belongs to the previous one.
@@ -177,17 +178,30 @@ export const socketMixin = {
         config.startDirectoryLocal ||
         ''
     }
-    // a bookmark that asks a password manager for its password, when it has
-    // none saved: ssh and telnet both take it from the connection options
-    this.credentials = null
-    if (tab.authType !== 'privateKey') {
+    const liveTab = window.store.tabs.find(t => t.id === id)
+    const source = sharedSshRequests.get(liveTab)
+    sharedSshRequests.delete(liveTab)
+    this.sshShareToken = null
+    // Only the explicit tab menu action can request a shared connection.
+    delete opts.shareFrom
+    if (source) {
+      opts.shareFrom = source
+    } else {
       this.credentials = await credentialsFromProvider(tab)
       Object.assign(opts, credentialOptions(this.credentials, tab.type))
     }
-    const isAutoReconnect = !!(tab.autoReConnect && this.props.config.autoReconnectTerminal)
-    const r = await createTerm(opts)
+    const isAutoReconnect = !source && !!(tab.autoReConnect && this.props.config.autoReconnectTerminal)
+    const desktop = !!window.et.openSessionSocket
+    // Port output can follow the open acknowledgement immediately. Have
+    // xterm's lazy attach dependency ready before starting the session.
+    if (desktop && opts.enableSsh !== false) await loadAttachAddon()
+    if (this.onClose) return
+    const openSocket = session => openTerminalSocket(session, window.et, port => this.buildWsUrl(port))
+    if (desktop && opts.enableSsh === false) this.fileSessionLifetime = new AbortController()
+    const r = await openBookmarkSession(opts, window.store, () => createTerm(opts, this.fileSessionLifetime?.signal))
       .catch(err => {
         if (!isAutoReconnect) {
+          this.sharedOpenFailed = !!source
           const text = err.message
           this.handleError({ message: text, from, srcId })
         }
@@ -195,9 +209,11 @@ export const socketMixin = {
     // Guard: component was unmounted while createTerm was pending.
     // The child process is already running; connect briefly to trigger its cleanup.
     if (this.onClose) {
-      if (r && r.port) {
+      if (r?.attachToken) {
+        releaseSession(r)
+      } else if (r?.port) {
         try {
-          const tmpSock = new WebSocket(this.buildWsUrl(r.port))
+          const tmpSock = openSocket(r)
           tmpSock.onopen = () => tmpSock.close()
         } catch (_e) {}
       }
@@ -206,13 +222,8 @@ export const socketMixin = {
     if (typeof r === 'string' && r.includes('fail')) {
       return this.promote()
     }
-    if (savePassword) {
-      window.store.editItem(srcId, extra, from)
-    }
-    this.setState({
-      loading: false
-    })
     if (!r) {
+      this.setState({ loading: false })
       if (isAutoReconnect && !needsInteractiveInput(id)) {
         this.scheduleAutoReconnect(3000)
         return
@@ -224,32 +235,57 @@ export const socketMixin = {
       this.setState({ sessionStopped: true })
       return
     }
+    this.supportsLocalCwd = r.supportsLocalCwd === true
     this.port = r.port
-    this.setStatus(statusMap.success)
-    connectedToProvider(tab, this.credentials)
-    refs.get('sftp-' + id)?.initData(id, r.port)
+    this.sshShareToken = r.shareToken
+    if (!source) connectedToProvider(tab, this.credentials)
+    refs.get('sftp-' + id)?.initData(id, r.port, r)
     term.pid = id
     this.pid = id
-    const wsUrl = this.buildWsUrl(r.port)
+    if (opts.enableSsh === false) {
+      this.setState({ loading: false })
+      this.setStatus(statusMap.success)
+      if (desktop) return
+    }
     // A reused component (reload / auto reconnect) must not decide on the
-    // previous session's exit status.
+    // previous session's exit status or the previous session's input line.
+    this.clearUserTypeExit()
+    this.resetTypedLine()
     this.sessionExit = null
-    const socket = new WebSocket(wsUrl)
+    const socket = openSocket(r)
     socket.onclose = this.oncloseSocket
     socket.onerror = this.onerrorSocket
     this.socket = socket
     this.initSocketEvents()
-    this.trackSessionExit(socket)
+    this.trackSessionStatus(socket)
     this.term = term
+    if (desktop) {
+      socket.addEventListener('reattaching', () => this.setState({ reattaching: true }))
+      socket.addEventListener('reattached', () => {
+        this.setState({ reattaching: false })
+        if (this.supportsLocalCwd) this.setLocalCwdFollow(this.props.sftpPathFollowSsh)
+      })
+    }
     socket.onopen = async () => {
       // attach addon is a dynamic import too — report a failed chunk fetch
       // instead of leaving an unhandled rejection behind
       try {
         await this.initAttachAddon()
+        if (this.onClose || this.socket !== socket || socket.readyState !== WebSocket.OPEN) return
+        if (this.supportsLocalCwd && this.props.sftpPathFollowSsh) this.setLocalCwdFollow(true)
         this.startupQueue.runInitScript(opts[execPropName])
+        if (opts.enableSsh !== false) {
+          this.setStatus(statusMap.success)
+          // First focus follows the React commit that enables xterm input.
+          this.setState({ loading: false }, () => {
+            // A settings field may have taken focus while the connection opened.
+            if (!window.store.showModal && this.isActiveTerminal() && socket.readyState === WebSocket.OPEN) term.focus()
+          })
+        }
       } catch (e) {
         console.error(e)
         this.handleError({ message: e.message })
+        socket.close()
       }
     }
     // term.onRrefresh(this.onRefresh)
@@ -257,16 +293,15 @@ export const socketMixin = {
     // xterm 6.x exposes buffer change as a public event (IBufferNamespace.onBufferChange).
     // Previously this reached into the private _onBufferChange._listeners array.
     term.buffer.onBufferChange(this.onBufferChange)
-    const WebLinksAddon = await loadWebLinksAddon()
-    term.loadAddon(new WebLinksAddon(this.webLinkHandler))
-    await this.initLocalPathLinks(term)
-    term.focus()
     this.zmodemClient = new ZmodemClient(this)
     this.zmodemClient.init(socket)
     this.trzszClient = new TrzszClient(this)
     this.trzszClient.init(socket)
     this.xmodemClient = new XmodemClient(this)
     this.xmodemClient.init(socket)
+    const WebLinksAddon = await loadWebLinksAddon()
+    term.loadAddon(new WebLinksAddon(this.webLinkHandler))
+    await this.initLocalPathLinks(term)
     // 仅在可见时 fit，隐藏标签跳过，避免 0 列损坏提示符。
     if (this.isElementVisible()) {
       this.fitAddon.fit()
@@ -284,12 +319,13 @@ export const socketMixin = {
     resizeTerm(this.pid, term.cols, term.rows)
     term.displayRaw = displayRaw
     term.loadAddon(
-      new KeywordHighlighterAddon(keywords)
+      new KeywordHighlighterAddon(keywords, () => this.props.config.disableKeywordHighlight)
     )
   },
 
   handleError ({ message: errorMessage, from, srcId }) {
     this.setState({
+      loading: false,
       terminalError: {
         message: errorMessage || 'Failed to create terminal session',
         from,
@@ -308,22 +344,25 @@ export const socketMixin = {
 
   initSocketEvents () {
     const originalSend = this.socket.send
+    // Serial control commands address a single device, even with broadcast
+    // input enabled. Preserve the transport's own sender for that path.
+    this.sendControl = originalSend.bind(this.socket)
     this.socket.send = (data) => {
       // Call original send first
-      originalSend.call(this.socket, data)
+      if (originalSend.call(this.socket, data) === false) return
 
       // Broadcast to other terminals
       this.broadcastSocketData(data)
     }
   },
 
-  /**
-   * The session server reports how the pty / ssh channel ended on this same
-   * socket, right before closing it, so a clean `exit` and a dropped
-   * connection do not look alike. Stored for `oncloseSocket`; see
-   * `session-end.js` for why the typed line is not the trigger.
-   */
-  trackSessionExit (socket) {
+  setLocalCwdFollow (enabled) {
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ action: 'follow-local-cwd', enabled }))
+    }
+  },
+
+  trackSessionStatus (socket) {
     socket.addEventListener('message', (ev) => {
       if (typeof ev.data !== 'string') {
         return
@@ -332,6 +371,13 @@ export const socketMixin = {
       try {
         msg = JSON.parse(ev.data)
       } catch (_e) {
+        return
+      }
+      if (msg?.action === 'local-cwd') {
+        if (this.socket === socket && this.supportsLocalCwd && this.props.sftpPathFollowSsh &&
+            typeof msg.cwd === 'string' && msg.cwd.startsWith('/')) {
+          this.setCwd(msg.cwd)
+        }
         return
       }
       if (!msg || msg.action !== 'session-exit') {
@@ -347,17 +393,17 @@ export const socketMixin = {
 
   /**
    * Should this pane close now that its socket is gone?
+   * Exit status is the authority for local ptys, where it describes the
+   * process. An SSH server returns 0 for its own idle timeout too, so there
+   * the submitted line has to explain the close as well - see
+   * `session-end.js`.
    * @returns {{ close: boolean, reason: string }}
    */
   sessionEndDecision () {
     return decideSessionEnd({
       exitStatus: this.sessionExit,
-      // Fallback only: backends that can not report a status (telnet, serial,
-      // a device that omits SSH exit-status) keep the old typed-line rule,
-      // time-boxed so a nested `exit` can not poison it.
+      isSsh: this.isSsh(),
       userTypeExit: this.isUserTypeExit()
-      // closeOnCleanExit stays at its default (close, i.e. today's `exit`
-      // behaviour) until the keep-the-tab decision in #4629 is made.
     })
   },
 
@@ -395,13 +441,10 @@ export const socketMixin = {
     this.setStatus(
       statusMap.error
     )
-    // Close the tab only when the session server said the pty ended cleanly.
-    // A dropped connection, a failed session or a backend that reports no
-    // status keeps the tab and its scrollback (#4629).
     if (this.sessionEndDecision().close) {
       return this.props.delTab(this.props.tab.id)
     }
-    this.setState({ sessionStopped: true })
+    this.setState({ sessionStopped: true, viewPaused: false, loading: false, reattaching: false })
     const { autoReconnectTerminal } = this.props.config
     // A session that ended waiting for an interactive prompt can not come back
     // by itself: the retry would ask for the code again and time out again,
@@ -506,7 +549,7 @@ export const socketMixin = {
     let screen = ''
     try {
       screen = this.serializeAddon?.serialize({
-        scrollback: this.props.config.scrollback,
+        scrollback: this.term?.options.scrollback,
         excludeAltBuffer: true,
         excludeModes: true
       }) || ''

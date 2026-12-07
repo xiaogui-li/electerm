@@ -40,9 +40,9 @@ export const initMixin = {
     const Terminal = await loadTerminal()
     const term = new Terminal({
       allowProposedApi: true,
-      scrollback: config.scrollback,
+      // Old configs or imports can contain a fractional line count.
+      scrollback: Number.isFinite(config.scrollback) ? Math.max(0, Math.trunc(config.scrollback)) : undefined,
       rightClickSelectsWord: config.rightClickSelectsWord || false,
-      mouseEventsRequireAlt: config.mouseEventsRequireAlt || false,
       fontFamily: tab.fontFamily || config.fontFamily,
       theme: tc,
       allowTransparency: true,
@@ -75,13 +75,16 @@ export const initMixin = {
       }
     })
     this.cmdAddon.onCwdChanged((cwd) => {
-      this.setCwd(cwd)
+      if (!this.supportsLocalCwd || !this.props.sftpPathFollowSsh) this.setCwd(cwd)
     })
     // A fresh prompt (OSC 633;A) proves the shell is still alive, so an
     // earlier `exit` only left a nested shell. Dropping the exit latch here
     // keeps the next real disconnect from closing the tab (#4629). Shells
     // without integration are covered by `exitCloseWindow` instead.
-    this.cmdAddon.onPrompt(() => this.clearUserTypeExit())
+    this.cmdAddon.onPrompt(() => {
+      this.clearUserTypeExit()
+      this.startupQueue.onShellPrompt()
+    })
     const SearchAddon = await loadSearchAddon()
     this.searchAddon = new SearchAddon({
       highlightLimit: termSearchHighlightLimit
@@ -108,6 +111,8 @@ export const initMixin = {
       term.loadAddon(this.imageAddon)
     }
     term.onData(this.onData)
+    term.options.mouseEventsRequireAlt = !!this.props.config.mouseEventsRequireAlt
+    term.options.scrollOnEraseInDisplay = !!this.props.config.scrollOnEraseInDisplay
     this.term = term
     term.onSelectionChange(this.onSelectionChange)
     term.attachCustomKeyEventHandler(this.handleKeyboardEvent.bind(this))
@@ -133,8 +138,9 @@ export const initMixin = {
   },
 
   onSelectionChange () {
-    const hasSelection = this.term.hasSelection()
-    const txt = hasSelection ? this.term.getSelection().trim() : ''
+    const view = this.getVisibleTerminal()
+    const hasSelection = view.hasSelection()
+    const txt = hasSelection ? view.getSelection().trim() : ''
     this.setState({ hasSelection })
     refsStatic.get('unix-timestamp-tooltip')?.onSelection(txt)
   },

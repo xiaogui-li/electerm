@@ -4,8 +4,12 @@
 import '../css/basic.styl'
 import '../css/mobile.styl'
 import '../common/pre'
-import { applyLocalePatch } from '../common/locale-patch'
+import { applyLocalePatch } from '../common/locale-patch.js'
+import { installDesktopCommon } from './desktop-common.js'
+import { installSessionPort } from './session-port.js'
 
+installSessionPort(window)
+installDesktopCommon(window)
 const { isDev } = window.et
 const { version } = window.pre.packInfo
 
@@ -63,12 +67,9 @@ async function load () {
     const str = (lang && lang[txt]) || txt
     return window.capitalizeFirstLetter(str)
   }
-  // Start the app bundle immediately instead of waiting for the worker's init
-  // handshake: the worker is only used once a session opens, and this `await`
-  // used to sit between "basic.js ran" and "request the app bundle" (measured:
-  // ~130ms of pure serial time). window.worker is assigned synchronously inside
-  // loadWorker(), so anything that needs it still finds it.
-  const workerReady = loadWorker()
+  // Hosts using network sockets still need their worker initialized before
+  // the app bundle runs. Desktop handles both control and data through IPC.
+  const workerReady = window.et.openCommonChannel && window.et.openSessionSocket ? null : loadWorker()
   loadScript()
   await workerReady
 }

@@ -362,12 +362,12 @@ function attachSftp (sftp, rootDir) {
   })
 }
 
-function startTestSshServer ({ port = TEST_PORT, rootDir, algorithms } = {}) {
+function startTestSshServer ({ port = TEST_PORT, rootDir, algorithms, onExec, onShell, authenticate } = {}) {
   const clients = new Set()
   const server = new Server({ hostKeys: [HOST_KEY_PRIVATE], algorithms }, (client) => {
     clients.add(client)
     client.on('close', () => clients.delete(client))
-    client.on('authentication', (ctx) => {
+    client.on('authentication', authenticate || (ctx => {
       if (ctx.method === 'password' &&
         ctx.username === TEST_USERNAME &&
         ctx.password === TEST_PASSWORD) {
@@ -375,7 +375,7 @@ function startTestSshServer ({ port = TEST_PORT, rootDir, algorithms } = {}) {
         return
       }
       ctx.reject(['password'])
-    })
+    }))
     client.on('ready', () => {
       client.on('session', (accept) => {
         const session = accept()
@@ -383,9 +383,12 @@ function startTestSshServer ({ port = TEST_PORT, rootDir, algorithms } = {}) {
           if (acceptPty) acceptPty()
         })
         session.on('shell', (acceptShell) => {
-          attachShell(acceptShell())
+          const channel = acceptShell()
+          onShell?.(channel)
+          attachShell(channel)
         })
         session.on('exec', (acceptExec, reject, info) => {
+          onExec?.(info.command)
           attachExec(acceptExec(), info.command)
         })
         session.on('sftp', (acceptSftp) => {
@@ -439,6 +442,7 @@ function stopTestSshServer (server) {
 }
 
 module.exports = {
+  attachSftp,
   startTestSshServer,
   stopTestSshServer,
   ensureKnownHostsEntry,

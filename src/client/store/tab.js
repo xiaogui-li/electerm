@@ -9,7 +9,7 @@ import {
   paneMap,
   maxHistory
 } from '../common/constants'
-import { refs, refsTabs } from '../components/common/ref'
+import { refs, refsTabs, sharedSshRequests } from '../components/common/ref'
 import message from '../components/common/message'
 import * as ls from '../common/safe-local-storage'
 import deepCopy from 'json-deep-copy'
@@ -126,6 +126,7 @@ export default Store => {
     // reloaded session starts with a fresh terminal that is not sending
     // keepalives, so the flag must not be carried over.
     delete newTab.keepaliveEnabled
+    delete newTab.sshTunnelResults
     if (reloadState) {
       newTab._reloadState = reloadState
     }
@@ -169,7 +170,7 @@ export default Store => {
     })
   }
 
-  Store.prototype.duplicateTab = function (tabId) {
+  Store.prototype.duplicateTab = function (tabId, reuseConnection = false) {
     const { store } = window
     const { tabs } = store
 
@@ -180,7 +181,9 @@ export default Store => {
     }
 
     const sourceTab = tabs[targetIndex]
-    const sessionState = captureSshSessionState(sourceTab, store.config)
+    const source = reuseConnection && refs.get(`term-${tabId}`)?.sshShareToken
+    if (reuseConnection && !source) return
+    const sessionState = !reuseConnection && captureSshSessionState(sourceTab, store.config)
     const duplicatedTab = {
       ...deepCopy(sourceTab),
       id: generate(),
@@ -191,12 +194,14 @@ export default Store => {
     delete duplicatedTab._reloadState
     // see reloadTab: keepalive is per-session runtime state, never inherited
     delete duplicatedTab.keepaliveEnabled
+    delete duplicatedTab.sshTunnelResults
     if (sessionState) {
       duplicatedTab._reloadState = sessionState
     }
 
     // Insert the duplicated tab after the source tab
     tabs.splice(targetIndex + 1, 0, duplicatedTab)
+    if (reuseConnection) sharedSshRequests.set(tabs[targetIndex + 1], { pid: tabId, token: source })
     store.updateHistory(duplicatedTab)
 
     // Set the duplicated tab as current
@@ -430,6 +435,7 @@ export default Store => {
     // a brand-new tab must not render as keepalive-on while its terminal
     // is not actually sending keepalives.
     delete newTab.keepaliveEnabled
+    delete newTab.sshTunnelResults
     if (!newTab.id) {
       newTab.id = generate()
     }
@@ -449,6 +455,7 @@ export default Store => {
     store.currentLayoutBatch = batchNum
     store.updateHistory(newTab)
     publishTabEvent('tabOpen', newTab)
+    return newTab.id
   }
 
   Store.prototype.ipcOpenTab = function (parsed) {
