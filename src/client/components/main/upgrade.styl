@@ -24,3 +24,36 @@
 .markdown-wrap
   max-height 20vh
   overflow-y auto
+  font-size 12px
+  line-height 1.5
+  > :first-child
+    margin-top 0
+  > :last-child
+    margin-bottom 0
+  h1, h2, h3, h4, h5, h6
+    margin 0.5em 0
+  p
+    margin 0 0 0.6em
+  ul, ol
+    padding-inline-start 1.6em
+    margin 0 0 0.6em
+  li
+    list-style inherit
+  pre
+    white-space pre-wrap
+    overflow-x auto
+  code
+    background unquote('color-mix(in srgb, var(--text) 6%, transparent)')
+    border-radius 4px
+    padding 1px 4px
+  table
+    display block
+    width max-content
+    max-width 100%
+    overflow-x auto
+    border-collapse collapse
+    margin 0 0 0.6em
+  th, td
+    border 1px solid var(--main-darker)
+    padding 3px 6px
+    text-align left
