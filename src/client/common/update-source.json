@@ -1,0 +1,4 @@
+{
+  "repository": "xiaogui-li/electerm",
+  "checksumApi": "https://api.github.com/repos/{repository}/releases/tags/{tag}"
+}

@@ -1,5 +1,6 @@
 const axios = require('axios')
 const mirrors = require('../common/update-mirrors.json')
+const updateSource = require('../common/update-source.json')
 const { createProxyAgent } = require('./proxy-agent')
 
 const sampleBytes = 256 * 1024
@@ -29,6 +30,15 @@ async function probe (url, agent, signal) {
   }
 }
 
+/**
+ * Probe every configured mirror and return the first reachable one.
+ * Mirror templates resolve the {repository} placeholder from update-source.json.
+ *
+ * @author xiaogui
+ * @since 2026-12-07 16:35:10
+ * @param {object} options - Update context (tag, src, proxy, signal)
+ * @returns {Promise<string>} Name of the selected mirror, 'github' as fallback
+ */
 async function selectMirror ({ tag, src, proxy, signal }) {
   if (signal.aborted) throw new Error('Update cancelled')
   const controller = new AbortController()
@@ -40,7 +50,10 @@ async function selectMirror ({ tag, src, proxy, signal }) {
     agent = createProxyAgent(proxy)
     const file = encodeURIComponent('electerm-' + tag.slice(1) + '-' + src)
     return await Promise.any(Object.entries(mirrors).map(async ([name, template]) => {
-      const url = template.replace('{tag}', encodeURIComponent(tag)).replace('{file}', file)
+      const url = template
+        .replace('{repository}', updateSource.repository)
+        .replace('{tag}', encodeURIComponent(tag))
+        .replace('{file}', file)
       await probe(url, agent, controller.signal)
       return name
     }))
