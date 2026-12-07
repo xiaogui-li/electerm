@@ -1,17 +1,17 @@
 {
   "release": {
-    "body": "### 本版本同步上游仓库 5.15.0（跨 5.13 / 5.14 / 5.15）\n\n版本号采用四段式 `5.15.0.1`：前三段 `5.15.0` 对应上游仓库版本，第 4 段用于区分本仓库自身的打包批次。本次从 `5.12.7.5` 直接跨到 `5.15.0.1`，上游 13 笔提交已全部同步，本仓库的定制逐项核对后完整保留。\n\n---\n\n### 上游仓库更新（5.13 / 5.14 / 5.15）\n\n- Widgets 资源支持\n- 拖放上传支持覆盖 / 重命名\n- 书签共享\n- SFTP 跟随路径（上游 #4791）\n- 传输历史滚动修复（#4792）\n- PowerShell 目录命令注入防护（#4793，路径改为 base64 编码）\n- FTP 书签测试（#4796）\n- 会话列表搜索与关闭（#4797）\n- ssh2 延迟 keepalive（#4798）\n- xterm 更新，保留搜狗拼音 Shift 输入（#4800）\n\n### 合并上游后的适配\n\n上游 #4791 与本仓库此前的 SFTP 路径跟随修复解决同一问题，双方实现不同。合并时保留本仓库的 `allowPreExistingOutput` 参数化、探测重试、dispose 清理与失败上报，同时吸收上游的未完成输入检查与 base64 PowerShell 路径转义。\n\n两处实现各发一次回车，会导致重复提示符：改为依据注入返回值判定 —— 本次注入已请求过就不再补发，只有「已注入后再次开启路径跟随」才由队列补发。\n\n此前为绕过 npm 未发布而降级的依赖已恢复到上游版本（`@electerm/electerm-locales` 2.3.42 → 2.3.43、`trzsz2` 1.3.0 → 1.3.2），与 lock 文件一致。`scripts` / `devDependencies` / `standard` 配置块随上游恢复，lint 误报问题消失。\n\n---\n\n### 本仓库定制（fork-specific，均已核对存活）\n\n- 更新检查源指向本仓库：Gitee raw（主）+ GitHub Pages（备）；安装包托管在本仓库的 GitHub Releases\n- Windows 安装包统一为 `win-x64-installer.exe`（nsis）\n- 新增 Alt+1 ~ Alt+9 快速切换第 N 个标签页（Xshell 风格）\n- 启动标签页由「在启动时打开书签」唯一决定；空选择时不打开任何标签页\n- 记住窗口的最大化状态：上次关闭时是最大化，下次打开仍是最大化（首次无记录时保持默认非最大化）\n- 会话心跳（工具栏心形图标）支持默认开启与书签级覆盖\n- 会话心跳修复：只写一个换行，心跳窗口完全静默，不再污染终端（两个提示符挤一行 / 多余空行）\n- SFTP 跟随路径兼容 OSC 1337，支持嵌套 shell，未生效时给出明确提示\n- 修复 app 内更新下载到错误版本的问题（下载源改用本仓库的 release JSON）\n- 应用内更新下载完成后不再打开 Temp 文件夹，直接弹出安装向导\n- 打包产物补齐 node-pty 的 `conpty.dll` / `OpenConsole.exe`，Windows 本地终端可正常连接\n- 修复 MCP Server 的 apiKey 每次重启都变的问题（apiKey 留空即沿用已保存值）\n- 修复浅色主题下设置项说明显示为裸 key 且看不清\n- 修复消息提示倒计时被新消息重置导致关不掉、同 key 提示重复堆叠\n- 新增 fork 本地化补丁机制（上游语言包为 npm 包，无法直接修改）\n\n---\n\n### 验证\n\n- 逐文件单测全部通过：startup-queue 8/8、injection 18/18、windows 15/15、sftp-follow 18/18、keepalive-default 7/7、attach-addon 31/31、session-server-keepalive 3/3、window-maximized 8/8、window-restore 37/37\n- standard lint 干净\n- 安装包内逐条核对：`const wake = '\\n'`、`_suppressSilent`、`allowPreExistingOutput`、`requestFreshPrompt`、OSC 1337、`startWithDefaultTab` 均在包内，`conpty.dll` 已 unpacked\n",
-    "published_at": "2026-11-25T04:16:21Z",
+    "body": "### 一、本仓库构建内容\n\n#### ✨ feat · 新增\n- feat: 关于页新增「My Repo」按钮，点击后跳转到本仓库 https://github.com/xiaogui-li/electerm\n- feat: 全部融合上游仓库 6.3.6，保留本仓库终端静默输出窗口、SFTP 路径跟随、apiKey 安全机制等定制，同时吸收上游的 shell 集成状态机与 MCP 自启动流程\n\n#### 🐛 fix · 修复\n- fix: 修复合并上游 6.3.6 后点击设置报错 —— fork 定制的「启动时打开默认选项卡」「会话心跳默认开启」两个开关未登记进上游重构后的设置项目录，导致渲染时解构到空值\n- fix: 修复检查更新失败提示「Can not get version info」—— 上游新增的版本标签解析只认三段版本号，本仓库的四段构建号被判为无效，已扩展为兼容三段与四段\n- fix: 修复融合后启动队列状态机回归 —— 只有带目录上报的确认才算注入成功，失败不再补发回车，密码中断转为等待重试，旧连接确认不会污染新连接\n- fix: 修复融合后 MCP 组件自启动时旧 apiKey 丢失的问题\n- fix: 修复融合时 SSH 隧道控件引用路径错误导致前端构建失败的问题\n\n### 二、上游仓库 6.3.6 更新说明\n\n#### 重大更新\n- 提升 sftp/tzsz/rzsz 文件传输速度\n- electerm 发布到 Fedora Copr (#4921)\n\n#### 新功能/界面/更新\n- SFTP：右键下载文件时支持选择目标文件夹，感谢 @NginxL\n- SSH 书签可继承远程系统的语言环境\n- SSH 提示输入密码时，可将其保存到书签\n- 终端搜索框保持在活动会话工具栏下方\n\n#### 问题修复\n- 修复触屏设备上标签长按菜单的问题\n\n下载：[https://electerm.org](https://electerm.org)",
+    "published_at": "2026-12-07T07:12:30Z",
     "assets": [
       {
-        "name": "electerm-5.15.0.1-win-x64-installer.exe",
-        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v5.15.0.1/electerm-5.15.0.1-win-x64-installer.exe",
-        "size": 120048302
+        "name": "electerm-6.3.6.2-win-x64-installer.exe",
+        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v6.3.6.2/electerm-6.3.6.2-win-x64-installer.exe",
+        "size": 120207915
       },
       {
-        "name": "electerm-5.15.0.1-win-x64-installer.exe.blockmap",
-        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v5.15.0.1/electerm-5.15.0.1-win-x64-installer.exe.blockmap",
-        "size": 126166
+        "name": "electerm-6.3.6.2-win-x64-installer.exe.blockmap",
+        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v6.3.6.2/electerm-6.3.6.2-win-x64-installer.exe.blockmap",
+        "size": 126712
       }
     ]
   }
