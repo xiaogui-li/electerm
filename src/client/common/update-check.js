@@ -8,6 +8,7 @@ import {
 } from './constants'
 import dayjs from 'dayjs'
 import updateMirrors from './update-mirrors.json'
+import updateSource from './update-source.json'
 import normalizeReleaseTag from './normalize-release-tag'
 
 async function fetchData (url, options) {
@@ -64,10 +65,24 @@ export async function getLatestReleaseVersion (n) {
   }
 }
 
+/**
+ * Build the mirror-specific download URL from the release asset URL.
+ * The repository is resolved from update-source.json instead of being
+ * hardcoded to the upstream repository.
+ *
+ * @author xiaogui
+ * @since 2026-12-07 16:35:09
+ * @param {string} browserDownloadUrl - Asset URL from the release JSON
+ * @param {string} mirror - Selected mirror key
+ * @returns {string} Resolved download URL
+ */
 export function getDownloadUrl (browserDownloadUrl, mirror) {
   if (!browserDownloadUrl || mirror === 'github' || !Object.prototype.hasOwnProperty.call(updateMirrors, mirror)) return browserDownloadUrl || ''
   const [tag, file] = browserDownloadUrl.split('/').slice(-2)
-  return updateMirrors[mirror].replace('{tag}', tag).replace('{file}', file)
+  return updateMirrors[mirror]
+    .replace('{repository}', updateSource.repository)
+    .replace('{tag}', tag)
+    .replace('{file}', file)
 }
 
 export async function getLatestReleaseInfo () {
