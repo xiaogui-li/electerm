@@ -47,6 +47,10 @@ async function prepare () {
   if (isWin && !legacy) {
     require('./prepare-windows-pty')(resolve(app, 'node_modules/node-pty'), process.arch)
   }
+
+  // 给 @electerm/updater 打补丁：tag 兼容 4 段、下载源与校验源改读参数文件。
+  // 必须在 npm install 之后执行，否则补丁会被重装覆盖。
+  require('./patch-updater').main()
 }
 
 prepare().catch(err => {
