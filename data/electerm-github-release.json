@@ -1,17 +1,17 @@
 {
   "release": {
-    "body": "### 一、本仓库构建内容\n\n#### ✨ feat · 新增\n- feat: 关于页新增「My Repo」按钮，点击后跳转到本仓库 https://github.com/xiaogui-li/electerm\n- feat: 全部融合上游仓库 6.3.6，保留本仓库终端静默输出窗口、SFTP 路径跟随、apiKey 安全机制等定制，同时吸收上游的 shell 集成状态机与 MCP 自启动流程\n\n#### 🐛 fix · 修复\n- fix: 修复合并上游 6.3.6 后点击设置报错 —— fork 定制的「启动时打开默认选项卡」「会话心跳默认开启」两个开关未登记进上游重构后的设置项目录，导致渲染时解构到空值\n- fix: 修复检查更新失败提示「Can not get version info」—— 上游新增的版本标签解析只认三段版本号，本仓库的四段构建号被判为无效，已扩展为兼容三段与四段\n- fix: 修复融合后启动队列状态机回归 —— 只有带目录上报的确认才算注入成功，失败不再补发回车，密码中断转为等待重试，旧连接确认不会污染新连接\n- fix: 修复融合后 MCP 组件自启动时旧 apiKey 丢失的问题\n- fix: 修复融合时 SSH 隧道控件引用路径错误导致前端构建失败的问题\n\n### 二、上游仓库 6.3.6 更新说明\n\n#### 重大更新\n- 提升 sftp/tzsz/rzsz 文件传输速度\n- electerm 发布到 Fedora Copr (#4921)\n\n#### 新功能/界面/更新\n- SFTP：右键下载文件时支持选择目标文件夹，感谢 @NginxL\n- SSH 书签可继承远程系统的语言环境\n- SSH 提示输入密码时，可将其保存到书签\n- 终端搜索框保持在活动会话工具栏下方\n\n#### 问题修复\n- 修复触屏设备上标签长按菜单的问题\n\n下载：[https://electerm.org](https://electerm.org)",
+    "body": "### 一、本仓库构建内容\n\n#### ✨ feat · 新增\n- feat: 关于页新增「My Repo」按钮，点击后跳转到本仓库 https://github.com/xiaogui-li/electerm\n- feat: 全部融合上游仓库 6.3.6，保留本仓库终端静默输出窗口、SFTP 路径跟随、apiKey 安全机制等定制，同时吸收上游的 shell 集成状态机与 MCP 自启动流程\n- feat: 更新源改为从参数文件读取 —— 新增 update-source.json 集中管理仓库地址与校验源，镜像模板不再写死官方仓库，换仓库只需改一个文件\n\n#### 🐛 fix · 修复\n- fix: 修复合并上游 6.3.6 后点击设置报错 —— fork 定制的「启动时打开默认选项卡」「会话心跳默认开启」两个开关未登记进上游重构后的设置项目录，导致渲染时解构到空值\n- fix: 修复检查更新失败提示「Can not get version info」—— 上游新增的版本标签解析只认三段版本号，本仓库的四段构建号被判为无效，已扩展为兼容三段与四段\n- fix: 修复点击升级报「Invalid release tag」并下载失败 —— 上游 6.3.6 新版升级引擎的标签校验只认三段、下载源与 SHA-256 校验源硬编码官方仓库；现已兼容四段版本号，下载源与校验源均从参数文件读取，校验值取本仓库 GitHub Release 的资产 digest\n- fix: 修复融合后启动队列状态机回归 —— 只有带目录上报的确认才算注入成功，失败不再补发回车，密码中断转为等待重试，旧连接确认不会污染新连接\n- fix: 修复融合后 MCP 组件自启动时旧 apiKey 丢失的问题\n- fix: 修复融合时 SSH 隧道控件引用路径错误导致前端构建失败的问题\n\n### 二、上游仓库 6.3.6 更新说明\n\n#### 重大更新\n- 提升 sftp/tzsz/rzsz 文件传输速度\n- electerm 发布到 Fedora Copr (#4921)\n\n#### 新功能/界面/更新\n- SFTP：右键下载文件时支持选择目标文件夹，感谢 @NginxL\n- SSH 书签可继承远程系统的语言环境\n- SSH 提示输入密码时，可将其保存到书签\n- 终端搜索框保持在活动会话工具栏下方\n\n#### 问题修复\n- 修复触屏设备上标签长按菜单的问题\n\n下载：[https://electerm.org](https://electerm.org)\n",
     "published_at": "2026-12-07T07:12:30Z",
     "assets": [
       {
         "name": "electerm-6.3.6.2-win-x64-installer.exe",
         "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v6.3.6.2/electerm-6.3.6.2-win-x64-installer.exe",
-        "size": 120207915
+        "size": 120208209
       },
       {
         "name": "electerm-6.3.6.2-win-x64-installer.exe.blockmap",
         "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v6.3.6.2/electerm-6.3.6.2-win-x64-installer.exe.blockmap",
-        "size": 126712
+        "size": 126464
       }
     ]
   }
