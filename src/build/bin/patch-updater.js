@@ -142,7 +142,11 @@ function patchDownload (source) {
  * @returns {string} Fully patched source
  */
 function patchReleaseSource (source, updateSource) {
-  return patchDownload(patchDownloadUrl(injectConfig(source, updateSource)))
+  // JS normalizes line terminators inside source literals to LF, while a
+  // Windows checkout can hand us a CRLF file. Normalize before matching so
+  // the patch is independent of the host's line endings.
+  const normalized = source.replace(/\r\n/g, '\n')
+  return patchDownload(patchDownloadUrl(injectConfig(normalized, updateSource)))
 }
 
 /**

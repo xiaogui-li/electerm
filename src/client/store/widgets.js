@@ -358,6 +358,16 @@ export default Store => {
     if (!items || !items.length) {
       return
     }
+    // An older version wrote the key straight into the launch row. Capture
+    // it before stripApiKeys() removes it, otherwise the first start after
+    // upgrading would generate a new key and silently replace the old one.
+    const legacyApiKeys = new Map()
+    for (const item of items) {
+      const key = item.config?.apiKey
+      if (item.widgetId === 'mcp-server' && typeof key === 'string' && key) {
+        legacyApiKeys.set(item.widgetId, key)
+      }
+    }
     // the manifests decide which fields hold a secret, and they are needed
     // before the first widget starts
     try {
@@ -411,16 +421,21 @@ export default Store => {
         if (runConfig.autoRun === false) {
           continue
         }
+        if (item.widgetId === 'mcp-server') {
+          // An older launch entry may hold the only copy of the key. It was
+          // scrubbed from the stored row above, so use the captured value.
+          runConfig.apiKey = getOrCreateApiKey(
+            item.widgetId,
+            'apiKey',
+            legacyApiKeys.get(item.widgetId) || runConfig.apiKey
+          )
+        }
         const configs = configsOf(item.widgetId)
-        // The secret comes from the widget's own key store, never from the
-        // saved config: that store keeps the key the user chose across
-        // restarts, and a key generated for one launch is remembered there
-        // instead of being a new one on the next launch.
-        const finalConfig = withPersistedApiKeys(
-          item.widgetId,
-          configs,
-          stripApiKeys(configs, runConfig)
-        )
+        // The launch row was scrubbed above, so this config carries only the
+        // in-memory key (from an older row or the widget's own form state).
+        // withPersistedApiKeys remembers a typed key and fills an empty one,
+        // keeping the same secret on every launch.
+        const finalConfig = withPersistedApiKeys(item.widgetId, configs, runConfig)
         // runWidget refreshes the instance list from the main process
         await store.runWidget(item.widgetId, finalConfig)
       } catch (err) {

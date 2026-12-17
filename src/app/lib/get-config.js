@@ -37,6 +37,15 @@ function migrateLeftSideBarIcons (userConfig) {
   }
 }
 
+// Configs saved before proxy modes existed only carry the boolean flag.
+// Move an enabled global proxy to the 'global' mode so an upgrade never
+// silently drops a working proxy setting.
+function migrateProxyMode (userConfig) {
+  if (userConfig.proxyMode === undefined && userConfig.enableGlobalProxy) {
+    userConfig.proxyMode = 'global'
+  }
+}
+
 exports.getConfig = async (inited) => {
   const userConfig = await dbAction('data', 'findOne', {
     _id: userConfigId
@@ -50,6 +59,7 @@ exports.getConfig = async (inited) => {
   delete userConfig.salt
   migrateRightClickBehavior(userConfig)
   migrateLeftSideBarIcons(userConfig)
+  migrateProxyMode(userConfig)
   const port = inited
     ? globalState.get('config').port
     : await getPort()

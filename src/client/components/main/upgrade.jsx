@@ -15,7 +15,6 @@ import newTerm from '../../common/new-terminal'
 import Markdown from '../common/markdown'
 import downloadMirrors from '../../common/download-mirrors'
 import { refsStatic } from '../common/ref'
-import updateMirrors from '../../common/update-mirrors.json'
 import './upgrade.styl'
 
 const e = window.translate
@@ -113,7 +112,7 @@ export default class Upgrade extends PureComponent {
         language: window.store.config.language || window.initLanguage,
         tag: this.props.upgradeInfo.remoteVersion,
         mirror: this.state.mirror,
-        proxy: window.store.getProxySetting()
+        proxy: await window.store.getProxySetting()
       })
       if (installed) this.handleClose()
     } catch (err) {

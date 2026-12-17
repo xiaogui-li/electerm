@@ -18,6 +18,7 @@ module.exports = exports.default = {
   execMacArgs: [],
   execLinuxArgs: [],
   enableGlobalProxy: false,
+  proxyMode: 'none',
   disableConnectionHistory: false,
   disableTransferHistory: false,
   terminalBackgroundImagePath: '',
