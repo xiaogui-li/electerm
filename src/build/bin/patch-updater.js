@@ -133,6 +133,87 @@ function patchDownload (source) {
 }
 
 /**
+ * Split the updater's HTTP clients so only the large asset download goes
+ * through the configured proxy, while the small GitHub API checksum lookup
+ * always goes direct. api.github.com allows only 60 unauthenticated requests
+ * per hour per source IP; when a shared proxy exit is used that quota is
+ * exhausted quickly and the checksum call fails with 403, aborting the whole
+ * upgrade ("Request failed with status code 403"). The asset download itself
+ * is a plain redirect to a CDN and works fine through the proxy.
+ *
+ * HTTP/HTTPS proxies use axios' native `proxy` config (the old httpsAgent
+ * route also fails CONNECT against some Clash/Mihomo proxies). SOCKS proxies
+ * keep an agent because axios' native proxy config cannot handle them.
+ *
+ * @author xiaogui
+ * @since 2026-12-17 15:10:00
+ * @param {string} source - release.js source after the other patches
+ * @returns {string} Source with a proxy-aware axios factory
+ */
+function patchProxy (source) {
+  const from = `  let agent
+  if (proxy) {
+    const Agent = /^socks/.test(proxy) ? require('socks-proxy-agent').SocksProxyAgent : require('https-proxy-agent').HttpsProxyAgent
+    agent = new Agent(proxy)
+  }
+  const http = require('axios').create({ proxy: false, httpsAgent: agent, timeout: 60000, signal })`
+  const to = `  // Checksum API is rate-limited per IP on api.github.com (60/h). Always
+  // fetch it direct so a shared proxy exit cannot turn it into a 403.
+  const httpDirect = require('axios').create({ proxy: false, timeout: 60000, signal })
+  const http = createHttpClient(proxy, signal)`
+  if (!source.includes(from)) {
+    throw new Error('patch-updater: proxy block not found (upstream changed?)')
+  }
+
+  // Route the checksum GET through the direct client. This line is produced
+  // by patchDownload(), so patchProxy must run after it.
+  const checksumFrom = 'await http.get(checksumUrl, { responseType: \'json\', maxContentLength: 8 * 1024 * 1024 })'
+  const checksumTo = 'await httpDirect.get(checksumUrl, { responseType: \'json\', maxContentLength: 8 * 1024 * 1024 })'
+  if (!source.includes(checksumFrom)) {
+    throw new Error('patch-updater: checksum request line not found (upstream changed?)')
+  }
+
+  // Insert the helper right before `async function download`.
+  const helperAnchor = 'async function download (options, dir, progress) {'
+  const helper = `function proxyConfigFromUrl (url) {
+  const parsed = new URL(url)
+  const config = {
+    protocol: parsed.protocol.replace(':', ''),
+    host: parsed.hostname,
+    port: Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80)
+  }
+  if (parsed.username || parsed.password) {
+    config.auth = {
+      username: decodeURIComponent(parsed.username),
+      password: decodeURIComponent(parsed.password)
+    }
+  }
+  return config
+}
+
+function createHttpClient (proxy, signal) {
+  if (!proxy) {
+    return require('axios').create({ proxy: false, timeout: 60000, signal })
+  }
+  if (/^socks/i.test(proxy)) {
+    const agent = new (require('socks-proxy-agent').SocksProxyAgent)(proxy)
+    return require('axios').create({ proxy: false, httpsAgent: agent, timeout: 60000, signal })
+  }
+  const config = proxyConfigFromUrl(proxy)
+  return require('axios').create({ proxy: config, timeout: 60000, signal })
+}
+
+${helperAnchor}`
+  if (!source.includes(helperAnchor)) {
+    throw new Error('patch-updater: download function anchor not found (upstream changed?)')
+  }
+  return source
+    .replace(from, to)
+    .replace(checksumFrom, checksumTo)
+    .replace(helperAnchor, helper)
+}
+
+/**
  * Apply every patch to a release.js source string.
  *
  * @author xiaogui
@@ -146,7 +227,8 @@ function patchReleaseSource (source, updateSource) {
   // Windows checkout can hand us a CRLF file. Normalize before matching so
   // the patch is independent of the host's line endings.
   const normalized = source.replace(/\r\n/g, '\n')
-  return patchDownload(patchDownloadUrl(injectConfig(normalized, updateSource)))
+  const patched = patchDownload(patchDownloadUrl(injectConfig(normalized, updateSource)))
+  return patchProxy(patched)
 }
 
 /**
@@ -171,6 +253,7 @@ module.exports = {
   injectConfig,
   patchDownloadUrl,
   patchDownload,
+  patchProxy,
   patchReleaseSource,
   main
 }
