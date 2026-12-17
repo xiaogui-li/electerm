@@ -1,17 +1,17 @@
 {
   "release": {
-    "body": "### 一、本仓库构建内容\n\n#### ✨ feat · 新增\n- feat: 关于页新增「My Repo」按钮，点击后跳转到本仓库 https://github.com/xiaogui-li/electerm\n- feat: 全部融合上游仓库 6.3.6，保留本仓库终端静默输出窗口、SFTP 路径跟随、apiKey 安全机制等定制，同时吸收上游的 shell 集成状态机与 MCP 自启动流程\n- feat: 更新源改为从参数文件读取 —— 新增 update-source.json 集中管理仓库地址与校验源，镜像模板不再写死官方仓库，换仓库只需改一个文件\n\n#### 🐛 fix · 修复\n- fix: 修复合并上游 6.3.6 后点击设置报错 —— fork 定制的「启动时打开默认选项卡」「会话心跳默认开启」两个开关未登记进上游重构后的设置项目录，导致渲染时解构到空值\n- fix: 修复检查更新失败提示「Can not get version info」—— 上游新增的版本标签解析只认三段版本号，本仓库的四段构建号被判为无效，已扩展为兼容三段与四段\n- fix: 修复点击升级报「Invalid release tag」并下载失败 —— 上游 6.3.6 新版升级引擎的标签校验只认三段、下载源与 SHA-256 校验源硬编码官方仓库；现已兼容四段版本号，下载源与校验源均从参数文件读取，校验值取本仓库 GitHub Release 的资产 digest\n- fix: 修复融合后启动队列状态机回归 —— 只有带目录上报的确认才算注入成功，失败不再补发回车，密码中断转为等待重试，旧连接确认不会污染新连接\n- fix: 修复融合后 MCP 组件自启动时旧 apiKey 丢失的问题\n- fix: 修复融合时 SSH 隧道控件引用路径错误导致前端构建失败的问题\n\n### 二、上游仓库 6.3.6 更新说明\n\n#### 重大更新\n- 提升 sftp/tzsz/rzsz 文件传输速度\n- electerm 发布到 Fedora Copr (#4921)\n\n#### 新功能/界面/更新\n- SFTP：右键下载文件时支持选择目标文件夹，感谢 @NginxL\n- SSH 书签可继承远程系统的语言环境\n- SSH 提示输入密码时，可将其保存到书签\n- 终端搜索框保持在活动会话工具栏下方\n\n#### 问题修复\n- 修复触屏设备上标签长按菜单的问题\n\n下载：[https://electerm.org](https://electerm.org)\n",
-    "published_at": "2026-12-07T07:12:30Z",
+    "body": "### 一、本仓库构建内容\n\n#### ✨ feat · 新增\n- feat: 全部融合上游仓库 6.6.6，保留本仓库终端静默输出窗口、SFTP 路径跟随、MCP apiKey 安全机制、四段版本号与自有更新源等定制，同时吸收上游的在线主题、SFTP 传输进度、启动队列状态机与安全加固\n- feat: 设置中新增「代理设置」三态切换 —— 关闭 / 全局代理 / 系统代理；选择系统代理时自动跟随系统设置，无需手动填写地址，选择全局代理时才显示地址输入框；旧版「全局代理」开关配置会自动迁移，升级后代理不失效\n\n#### 🐛 fix · 融合上游后的适配修复\n- fix: 修复融合 6.6.6 后打开设置页崩溃 —— fork 定制的「启动时打开默认选项卡」「会话心跳默认开启」两个开关未登记进上游重构后的设置项目录，渲染时解构到空值；同时补上兜底防御，避免今后再出现漏登记导致整页白屏\n- fix: 修复融合 6.6.6 后 MCP 组件自启动时旧 apiKey 丢失、每次重启都变的问题；修复 widget 接口导入路径缺扩展名导致前端构建报错\n- fix: 修复构建期更新引擎补丁在 Windows CRLF 换行下匹配失败，保证四段版本号与自有更新源校验在任意系统换行格式下都能正确打进安装包\n- fix: 修复升级链路各处漏等待异步代理设置的问题，系统代理与全局代理在更新检查、组件加载、升级弹窗中一致生效\n\n#### 🔧 chore · 构建与版本\n- chore: 版本号递增至 6.6.6.1，更新依赖锁文件\n\n### 二、上游仓库 6.6.6 更新说明\n\n#### 重大更新\n- 【主题】支持浏览、预览和应用在线主题\n- 【SFTP】在当前 SFTP 或文件管理器面板的底栏显示传输进度\n- 【Zmodem】支持为所有会话统一设置 sz 和 tsz 的默认下载目录\n- 可在设置中将「在 Electerm 中打开」添加到 Windows 资源管理器右键菜单 (#4969)\n- 【性能】加快 Electerm 启动以及大量书签的导入和搜索速度，其他会话大量输出时，当前终端的输入也更流畅\n- 【串口】支持在书签中设置串口连接的文本编码，也可在底栏或工具栏中切换编码\n- 【数据同步】云同步单次上传上限提高至 2 MiB，并增加存储空间限制提示\n\n#### 新功能/界面/更新\n- 【主题】可在「列表」和「收藏」标签页间切换，并按标签筛选主题\n- 【SFTP】支持直接用已配置的外部编辑器打开 SFTP 文件，可在通用设置中关闭自动打开功能\n- 【SFTP】按需加载目录内容，加快大目录的浏览速度\n- 【界面】将布局菜单移至标签栏左侧\n- 【界面】将「在此类别中打开所有书签」移至书签分组的子菜单\n- 【小组件】新增五款终端主题小组件，包括自动昼夜主题、高对比度主题、护眼模式、动态时间主题和终端 ANSI 色板增强\n\n#### 问题修复\n- 【SSH】修复服务器同时要求密码和密钥时 SSH 登录失败的问题\n- 【SSH】修复启动时遗漏交互提示的问题，连续的 Expect 步骤现在可立即响应\n- 【SSH】修正启动脚本的延时顺序，先等待指定时间再发送对应命令\n- 【界面】终端持续输出时保持搜索结果可见，并避免搜索操作覆盖剪贴板内容\n- 【输入】修复多行文本批量输入的问题，简化快捷命令的保存操作\n- 【SFTP】修复 SSH 重新协商密钥时 SFTP 大文件下载中断的问题\n- 【SFTP】修复用外部编辑器打开 SFTP 文件后立即保存时可能漏检更改的问题，并恢复保存后终端的选中即复制功能\n- 【SFTP】修复无法通过拖放将 SFTP 文件下载到 Windows 盘符根目录的问题\n- 【SSH】修复 SSH 会话中无法从 Windows 剪贴板历史记录粘贴的问题，以及 WSL 清屏后自动换行异常的问题\n- 【输入】修复 Linux 输入法输入标点符号的问题\n- 【设置】修复配置 AI 时丢失尚未保存的设置的问题\n- 【安全】修复 MCP Zmodem 传输中的文件名引号处理和传输权限检查问题\n- 【安全】加强内置 SSH 服务器小组件的默认安全设置，限制不受信任的会话选项，并从 AI 设置目录中移除命令执行字段\n\n下载：[https://electerm.org](https://electerm.org)\n",
+    "published_at": "2026-12-17T06:36:51Z",
     "assets": [
       {
-        "name": "electerm-6.3.6.2-win-x64-installer.exe",
-        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v6.3.6.2/electerm-6.3.6.2-win-x64-installer.exe",
-        "size": 120208209
+        "name": "electerm-6.6.6.1-win-x64-installer.exe",
+        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v6.6.6.1/electerm-6.6.6.1-win-x64-installer.exe",
+        "size": 118430292
       },
       {
-        "name": "electerm-6.3.6.2-win-x64-installer.exe.blockmap",
-        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v6.3.6.2/electerm-6.3.6.2-win-x64-installer.exe.blockmap",
-        "size": 126464
+        "name": "electerm-6.6.6.1-win-x64-installer.exe.blockmap",
+        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v6.6.6.1/electerm-6.6.6.1-win-x64-installer.exe.blockmap",
+        "size": 124686
       }
     ]
   }
