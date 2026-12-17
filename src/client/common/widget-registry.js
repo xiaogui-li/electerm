@@ -38,7 +38,7 @@ async function loadJson (path) {
       headers: { Accept: 'application/json' }
     },
     proxy: window.store && window.store.getProxySetting
-      ? window.store.getProxySetting()
+      ? await window.store.getProxySetting()
       : undefined
   }, { silent: true })
   const payload = typeof data === 'string' ? JSON.parse(data) : data

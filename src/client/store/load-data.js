@@ -263,7 +263,7 @@ export default (Store) => {
    */
   Store.prototype.openInitSessions = function () {
     const { store } = window
-    const { restoreSessionOnStart, onStartSessions, initDefaultTabOnStart } = store.config
+    const { restoreSessionOnStart, onStartSessions } = store.config
 
     if (restoreSessionOnStart) {
       store.loadWorkspaceState(safeGetItemJSON(startupWorkspaceLsKey))

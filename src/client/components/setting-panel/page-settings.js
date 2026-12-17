@@ -8,6 +8,7 @@ import isColorDark from '../../common/is-color-dark'
 import { leftSidebarIconOptions } from '../../common/left-sidebar-icon-defs'
 import { terminalDropOptions } from '../../common/terminal-drop-uploads'
 import { rightClickBehaviorList } from '../../common/right-click-behavior'
+import { PROXY_MODE_NONE, PROXY_MODE_GLOBAL, PROXY_MODE_SYSTEM } from '../../common/proxy-mode'
 
 export const bool = { type: 'boolean' }
 export const string = { type: 'string' }
@@ -40,10 +41,13 @@ export function validateKeywords (keywords, messages = defaultValidationMessages
 
 export function pageSettings () {
   const { store, et, translate: e } = window
+  // fork 设置页仍保留 startWithDefaultTab / defaultKeepalive 两个开关行，
+  // 上游重写 catalog 时只留下 initDefaultTabOnStart，需补齐否则 resolveField 解构 undefined 崩溃
   const toggles = [
-    ...commonSettingToggles, ...terminalSettingToggles, 'enableGlobalProxy', 'restoreSessionOnStart',
+    ...commonSettingToggles, ...terminalSettingToggles, 'restoreSessionOnStart',
     'initDefaultTabOnStart', 'saveTerminalLogToFile', 'addTimeStampToTermLog',
-    'terminalBackgroundCoverMode', 'remoteMonitorBarEnabled'
+    'terminalBackgroundCoverMode', 'remoteMonitorBarEnabled',
+    'startWithDefaultTab', 'defaultKeepalive'
   ]
   const textFields = [
     'customCss', 'keyword2FA', 'execWindows', 'execLinux', 'execMac', 'startDirectoryLocal',
@@ -54,6 +58,11 @@ export function pageSettings () {
     ...Object.fromEntries(toggles.map(k => [k, bool])),
     ...Object.fromEntries(textFields.map(k => [k, string])),
     proxy: string,
+    proxyMode: select([
+      { value: PROXY_MODE_NONE, label: 'off' },
+      { value: PROXY_MODE_GLOBAL, label: 'global' },
+      { value: PROXY_MODE_SYSTEM, label: 'system' }
+    ]),
     sftpFileSizeUnit: select([
       { value: 'si', label: 'MB (1000 × 1000 B)' },
       { value: 'iec', label: 'MiB (1024 × 1024 B)' },
@@ -131,8 +140,17 @@ export function pageSettings () {
   }
 }
 
+/**
+ * 归一化设置项定义，把函数形式的 options / suggestions 求值。
+ * 缺失定义时返回空对象，避免设置页某个 key 未登记就整页解构崩溃。
+ *
+ * @author xiaogui
+ * @since 2026-12-17 13:58:20
+ * @param {object} definition 设置项定义
+ * @returns {object} 归一化后的定义
+ */
 export function resolveField (definition) {
-  const { options, suggestions, ...field } = definition
+  const { options, suggestions, ...field } = definition || {}
   return {
     ...field,
     options: typeof options === 'function' ? options() : options,
