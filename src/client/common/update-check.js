@@ -19,7 +19,7 @@ async function fetchData (url, options) {
       url,
       timeout: 15000
     },
-    proxy: window.store.getProxySetting()
+    proxy: await window.store.getProxySetting()
   }
   return fetch(data)
 }

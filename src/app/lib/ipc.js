@@ -315,6 +315,7 @@ function initIpc () {
       globalState.set('confirmExit', true)
     },
     lookup: (...args) => require('../common/lookup')(...args),
+    getSystemProxy: () => require('./system-proxy').getSystemProxy(),
     loadSshConfig: (...args) => require('./ssh-config')(...args),
     listSerialPorts: () => require('./serial-port').listSerialPorts(),
     loadFontList: () => require('./font-list').loadFontList(),

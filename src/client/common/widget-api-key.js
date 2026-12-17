@@ -21,7 +21,7 @@
 
 import { nanoid } from 'nanoid'
 import { safeGetItem, safeSetItem } from './safe-local-storage.js'
-import { isApiKeyField } from './widget-auto-run-utils'
+import { isApiKeyField } from './widget-auto-run-utils.js'
 
 const KEY_PREFIX = 'widget-api-key:'
 

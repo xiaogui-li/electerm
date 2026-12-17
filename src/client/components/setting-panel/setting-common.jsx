@@ -1,6 +1,9 @@
-import { Input, Select, Space, Switch } from 'antd'
+import { Input, Segmented, Select, Space, Switch } from 'antd'
 import { MoonOutlined, SunOutlined } from '@ant-design/icons'
 import { isWin, proxyHelpLink } from '../../common/constants'
+import {
+  PROXY_MODE_NONE, PROXY_MODE_GLOBAL, PROXY_MODE_SYSTEM
+} from '../../common/proxy-mode'
 import createEditLangLink from '../../common/create-lang-edit-link'
 import { uiThemes } from '../../common/setting-options'
 import isColorDark from '../../common/is-color-dark'
@@ -120,8 +123,36 @@ export default function commonGroups ({ config, store, save }) {
     {
       title: e('sessions'),
       rows: [
-        { key: 'enableGlobalProxy', label: `${e('global')} ${e('proxy')}`, help: proxyHelpLink },
-        { key: 'proxy', placeholder: 'socks5://127.0.0.1:1080' },
+        {
+          key: 'proxyMode',
+          label: `${e('proxy')} ${e('setting')}`,
+          help: proxyHelpLink,
+          wide: true,
+          render: ({ value, onChange }) => {
+            const systemLabel = /^zh/.test(config.language || window.initLanguage || '')
+              ? '系统'
+              : 'system'
+            return (
+              <Segmented
+                value={value} onChange={onChange}
+                options={[
+                  { value: PROXY_MODE_NONE, label: e('turnOff') },
+                  { value: PROXY_MODE_GLOBAL, label: `${e('global')} ${e('proxy')}` },
+                  { value: PROXY_MODE_SYSTEM, label: `${systemLabel} ${e('proxy')}` }
+                ]}
+              />
+            )
+          }
+        },
+        {
+          key: 'proxy',
+          label: `${e('global')} ${e('proxy')}`,
+          placeholder: 'socks5://127.0.0.1:1080',
+          hidden: config.proxyMode
+            ? config.proxyMode !== PROXY_MODE_GLOBAL
+            : !config.enableGlobalProxy
+
+        },
         { key: 'sshReadyTimeout', step: 200, label: e('timeoutDesc') },
         { key: 'keepaliveInterval', step: 1000, label: e('keepaliveIntervalDesc') + ' (ms)' },
         {

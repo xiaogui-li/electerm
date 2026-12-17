@@ -86,9 +86,15 @@ export default auto(function InfoModal ({ installSrc, upgradeInfo, infoModalTab,
   const electermOnline = 'https://cloud.electerm.org'
   const link = releaseLink.replace('/releases', '')
   const logoMask = `url("${logoPath2}")`
+  const forkLink = 'https://github.com/xiaogui-li/electerm'
   const aboutRows = [
     { icon: <HomeOutlined />, title: e('homepage'), to: homepage },
     { icon: <GithubOutlined />, title: 'GitHub', to: link },
+    {
+      icon: <GithubOutlined />,
+      title: 'My Repo',
+      to: forkLink
+    },
     { icon: <HighlightOutlined />, title: e('changeLog'), to: releaseLink },
     { icon: <AlignLeftOutlined />, title: 'Docs', to: docsLink },
     { icon: <BugOutlined />, title: e('bugReport'), to: bugReportLink },
