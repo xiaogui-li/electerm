@@ -43,6 +43,12 @@ html
     //- Copr patches this standalone assignment to disable the in-app updater.
     script.
       window.et = !{JSON.stringify(_global)}
+    //- Rolldown hoists shared chunks ahead of basic.js, and several modules
+    //- (fetch-from-server, fs, transfer, ...) touch window.pre at module top
+    //- level. Initialize window.pre here, synchronously, before any module
+    //- chunk executes. build/bin/pug.js replaces the marker with pre.js source.
+    script.
+      /*__PRE_INIT__*/
     //- Apply the desktop palette before the parser creates a paintable body.
     script.
       const startupTheme = window.api?.runSync?.('getStartupTheme')

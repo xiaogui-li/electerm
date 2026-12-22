@@ -11,7 +11,9 @@ import { applyLocalePatch } from '../common/locale-patch'
 installSessionPort(window)
 installDesktopCommon(window)
 const { isDev } = window.et
-const { version } = window.pre.packInfo
+// packInfo is injected into window.et by the build (see build/bin/pug.js).
+// Older runtimes only had it on window.pre; keep that as a fallback.
+const { version } = window.et.packInfo || window.pre.packInfo
 
 async function loadWorker () {
   return new Promise((resolve) => {
