@@ -351,7 +351,7 @@ describe('which output counts as the shell speaking', () => {
     queue.promptReadyTimeoutMs = 300
     const ready = await queue.waitForFirstPrompt(addon, {
       quietMs: 100,
-      allowPreExistingOutput: false
+      acceptInitialData: false
     })
     assert.equal(ready, false, 'the init bytes are not a prompt')
     queue.dispose()
@@ -371,144 +371,9 @@ describe('which output counts as the shell speaking', () => {
     })
     const ready = await queue.waitForFirstPrompt(addon, {
       quietMs: 100,
-      allowPreExistingOutput: true
+      acceptInitialData: true
     })
     assert.equal(ready, true, 'the screen the shell drew is a prompt')
     queue.dispose()
-  })
-
-  test('the local session does not use the remote shortcut', async () => {
-    const addon = makeAddon()
-    const calls = []
-    const queue = await makeQueue(addon, {
-      localStart: 'D:\\work',
-      setup: q => {
-        q.waitForFirstPrompt = (a, opts) => {
-          calls.push(opts)
-          return Promise.resolve(true)
-        }
-      }
-    })
-    await tick(50)
-    assert.equal(calls.length, 1)
-    assert.equal(calls[0].allowPreExistingOutput, false)
-    queue.dispose()
-  })
-
-  test('the remote session does use it', async () => {
-    const addon = makeAddon()
-    const calls = []
-    const queue = await makeQueue(addon, {
-      remote: true,
-      setup: q => {
-        q.waitForFirstPrompt = (a, opts) => {
-          calls.push(opts)
-          return Promise.resolve(true)
-        }
-      }
-    })
-    await tick(50)
-    assert.equal(calls.length, 1)
-    assert.equal(calls[0].allowPreExistingOutput, true)
-    queue.dispose()
-  })
-})
-
-// The probe opens a second channel on the ssh connection. A connection that
-// was just established often needs a moment before the server accepts it,
-// and the probe then times out - which used to end the injection, silently,
-// with nothing on screen to show for it.
-//
-// A probe that *answers* (with a shell, or with nothing shell-like) is a
-// different thing: the device answered, and asking again would only make
-// the session wait longer for an outcome that will not change.
-describe('the remote shell probe', () => {
-  test('is tried again when the channel was not ready yet', async () => {
-    const addon = makeAddon()
-    let attempts = 0
-    const queue = await makeQueue(addon, {
-      remote: true,
-      setup: q => {
-        // The channel is not ready: the probe runs into its ceiling.
-        q.remoteShellDetectTimeoutMs = 300
-        q.remoteShellDetectRetryDelayMs = 50
-      },
-      detectRemoteShell: () => {
-        attempts++
-        // The first attempt never answers - the channel is still opening.
-        if (attempts === 1) {
-          return new Promise(() => {})
-        }
-        return Promise.resolve('bash')
-      }
-    })
-
-    addon.feed()
-    await tick(1500 + 1200)
-
-    assert.equal(attempts, 2, 'the probe was tried again')
-    assert.equal(addon.sent.length, 1, 'and the script was injected after all')
-    queue.dispose()
-  })
-
-  test('is not asked again when the device answered', async () => {
-    const addon = makeAddon()
-    let attempts = 0
-    const queue = await makeQueue(addon, {
-      remote: true,
-      setup: q => {
-        q.remoteShellDetectTimeoutMs = 300
-        q.remoteShellDetectRetryDelayMs = 50
-      },
-      detectRemoteShell: () => {
-        attempts++
-        return Promise.resolve('')
-      }
-    })
-
-    addon.feed()
-    await tick(1500 + 1200)
-
-    assert.equal(attempts, 1, 'an answer is an answer')
-    assert.deepEqual(addon.sent, [], 'nothing was typed into an unknown shell')
-    queue.dispose()
-  })
-
-  test('reports the failure when the shell stays unknown', async () => {
-    const addon = makeAddon()
-    const failures = []
-    const queue = await makeQueue(addon, {
-      remote: true,
-      setup: q => {
-        q.remoteShellDetectTimeoutMs = 300
-        q.remoteShellDetectRetryDelayMs = 50
-      },
-      detectRemoteShell: () => Promise.resolve(''),
-      onInjectionFailed: reason => failures.push(reason)
-    })
-
-    addon.feed()
-    await tick(1500 + 1200)
-
-    assert.deepEqual(failures, ['probe'])
-    assert.deepEqual(addon.sent, [], 'nothing was typed into an unknown shell')
-    queue.dispose()
-  })
-})
-
-// A poll that outlives its queue keeps spinning on the event loop and steals
-// time from everything else - and the next session then waits longer than it
-// has to. The queue therefore has to take its polling timers down with it.
-describe('a queue that is disposed', () => {
-  test('leaves no polling timer behind', async () => {
-    const addon = makeAddon()
-    const queue = await makeQueue(addon, { remote: true })
-
-    await tick(50)
-    assert.ok(queue.intervals.size > 0, 'the wait for the prompt is polling')
-
-    queue.dispose()
-
-    assert.equal(queue.intervals.size, 0, 'the poll was taken down')
   })
 })

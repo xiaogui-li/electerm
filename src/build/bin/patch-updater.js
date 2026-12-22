@@ -14,10 +14,16 @@ const path = require('path')
 const ROOT = path.resolve(__dirname, '../../..')
 const UPDATE_SOURCE_FILE = path.join(ROOT, 'src/app/common/update-source.json')
 const UPDATE_MIRRORS_FILE = path.join(ROOT, 'src/app/common/update-mirrors.json')
+// Upstream 6.8.6 bundles the updater into the staged app with Rolldown, so
+// there is no standalone work/app/node_modules/@electerm/updater any more.
+// Patch the installed package in the root node_modules *before* bundleApp runs,
+// so the bundled code already carries the fork's release source and 4-segment
+// tag support.
 const UPDATER_RELEASE_FILE = path.join(
   ROOT,
-  'work/app/node_modules/@electerm/updater/src/release.js'
+  'node_modules/@electerm/updater/src/release.js'
 )
+const UPDATER_ORIGINAL_BACKUP = path.join(ROOT, '.local/updater-release-original.js')
 
 /**
  * Merge the repository/checksum config with mirror templates and resolve
@@ -232,17 +238,29 @@ function patchReleaseSource (source, updateSource) {
 }
 
 /**
- * Read config and patch the installed updater inside work/app.
+ * Read config and patch the installed updater in the root node_modules.
+ *
+ * The source is cached on first run so repeated builds always patch the
+ * pristine upstream copy, never the already-patched output (idempotent).
  *
  * @author xiaogui
  * @since 2026-12-07 16:15:52
+ * @since 2026-12-22 10:05:00
  * @returns {string} Absolute path of the patched file
  */
 function main () {
   const updateSource = JSON.parse(fs.readFileSync(UPDATE_SOURCE_FILE, 'utf8'))
   const mirrors = JSON.parse(fs.readFileSync(UPDATE_MIRRORS_FILE, 'utf8'))
   const injected = buildInjectedConfig(updateSource, mirrors)
-  const original = fs.readFileSync(UPDATER_RELEASE_FILE, 'utf8')
+  const current = fs.readFileSync(UPDATER_RELEASE_FILE, 'utf8')
+  let original
+  if (fs.existsSync(UPDATER_ORIGINAL_BACKUP)) {
+    original = fs.readFileSync(UPDATER_ORIGINAL_BACKUP, 'utf8')
+  } else {
+    original = current
+    fs.mkdirSync(path.dirname(UPDATER_ORIGINAL_BACKUP), { recursive: true })
+    fs.writeFileSync(UPDATER_ORIGINAL_BACKUP, original)
+  }
   const patched = patchReleaseSource(original, injected)
   fs.writeFileSync(UPDATER_RELEASE_FILE, patched)
   return UPDATER_RELEASE_FILE

@@ -33,6 +33,10 @@ async function prepare () {
     // Electron 22 workflows build with Node 16 and Vite 4, without Rolldown.
     if (isWin) delete manifest.dependencies['node-bash']
   } else {
+    // Patch the updater source *before* Rolldown bundles it into the app.
+    // The fork's release source and 4-segment tag support must be part of the
+    // bundled code; patching node_modules after bundleApp has no effect.
+    require('./patch-updater').main()
     const { runtime, bundleApp } = require('./bundle-app')
     await bundleApp(app)
     manifest.dependencies = Object.fromEntries(runtime.map(name => [name, pack.dependencies[name]]))
@@ -48,9 +52,11 @@ async function prepare () {
     require('./prepare-windows-pty')(resolve(app, 'node_modules/node-pty'), process.arch)
   }
 
-  // 给 @electerm/updater 打补丁：tag 兼容 4 段、下载源与校验源改读参数文件。
-  // 必须在 npm install 之后执行，否则补丁会被重装覆盖。
-  require('./patch-updater').main()
+  // Legacy 22.x builds install the updater as a standalone package (no
+  // Rolldown), so patch it here after npm install instead.
+  if (legacy) {
+    require('./patch-updater').main()
+  }
 }
 
 prepare().catch(err => {
