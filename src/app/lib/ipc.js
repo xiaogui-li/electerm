@@ -10,6 +10,7 @@ const {
   dialog,
   powerMonitor,
   globalShortcut,
+  shell,
   webContents
 } = require('electron')
 const path = require('path')
