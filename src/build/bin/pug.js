@@ -30,11 +30,23 @@ const defaultAIPreset = {
 
 // const AIDisclamer = 'AI-generated terminal commands can be inaccurate or unsafe, be careful'
 
+// constants.js reads packInfo at module top level, before basic.js has run
+// window.pre = {...}. The runtime window.pre.packInfo fallback is therefore
+// always undefined in the statically built html. Inject the FULL package.json
+// into window.et so `typeof window.et.packInfo === 'undefined'` is false and the
+// fallback is never evaluated. It must be the complete manifest, not a trimmed
+// subset: error-wrapper.jsx reads packInfo.bugs.url and info-modal.jsx reads
+// author/homepage/releases/docsLink/sponsorLink, all of which crashed with
+// "Cannot read properties of undefined (reading 'url')" when only a few fields
+// were injected.
+const packInfo = pack
+
 const data = {
   version: pack.version,
   siteName: pack.name,
   isDev: false,
-  defaultAIPreset
+  defaultAIPreset,
+  packInfo
 }
 
 const manifest = resolve(dirname(targetFilePath), '.vite/manifest.json')
@@ -44,4 +56,86 @@ const htmlContent = pug.render(pugContent, {
   ...rendererAssets(JSON.parse(fs.readFileSync(manifest, 'utf8'))),
   _global: data
 })
-fs.writeFileSync(targetFilePath, htmlContent, 'utf8')
+
+// Rolldown executes shared chunks before basic.js, but window.pre is defined in
+// src/client/common/pre.js which basic.js imports. Several modules read window.pre
+// at module top level (fetch-from-server.js ipcOnEvent, fs.js fsFunctions,
+// transfer.js transferKeys, ...), so they crash with
+// "Cannot read properties of undefined" before pre.js ever runs. Inline the
+// pre initialization as a synchronous script in the head, guarded so it is a
+// no-op when the preload api is absent (e.g. plain web builds).
+const preSource = fs.readFileSync(
+  resolve(__dirname, '../../../src/client/common/pre.js'),
+  'utf-8'
+)
+const preInit = `if (window.api && !window.pre) {\n${preSource}\n}`
+
+// window.translate is cached at module top level in 18+ chunks (var yW =
+// window.translate), all of which execute before basic.js defines it. That
+// leaves yW === undefined and the first translation call throws
+// "yW is not a function". Initialize the whole translate chain synchronously
+// in the head, right after window.pre, so every chunk sees a real function.
+// Keep the exact same logic as src/client/entry/basic.js load() and the fork
+// locale overlay from src/client/common/locale-patch.js.
+const translateInit = `
+if (!window.translate) {
+  window.capitalizeFirstLetter = (string) => string.charAt(0).toUpperCase() + string.slice(1)
+  var __initLocale = (window.pre && window.pre.runSync('getInitLocale')) || {}
+  var __langMap = __initLocale.langMap || {}
+  var __forkZh = {
+    onStartBookmarksDesc: '勾选的书签会在启动时自动打开；一个都不勾选时，启动后停留在空白页，不会自动打开任何标签页',
+    startWithDefaultTab: '启动时打开默认选项卡',
+    startWithDefaultTabDesc: '没有勾选任何启动书签时生效；勾选了书签就只打开书签',
+    startupBookmarkMissing: '启动书签已失效，已跳过',
+    startupBookmarkAllMissing: '启动书签全部失效，未打开任何标签页',
+    startupBookmarkAllMissingWithTab: '启动书签全部失效，已打开默认选项卡',
+    keepalive: 'Keepalive',
+    defaultKeepalive: '默认开启 Keepalive',
+    defaultKeepaliveDesc: '新开的标签页默认打开会话心跳（工具栏里的心形图标），省得每个标签页都点一次；与下面的「Keepalive 间隔」不是一回事，后者是 SSH 传输层探活',
+    keepaliveMode: 'Keepalive 模式',
+    keepaliveModeInherit: '跟随全局设置',
+    keepaliveModeOn: '总是开启',
+    keepaliveModeOff: '总是关闭',
+    sftpFollowSshPending: 'SFTP 路径跟随已开启，正在等待终端上报当前目录；若一直不变，说明 shell integration 没生效',
+    sftpFollowSshNotWorking: 'SFTP 路径跟随已开启，但终端没有上报当前目录，路径不会自动跟随'
+  }
+  var __forkEn = {
+    onStartBookmarksDesc: 'The selected bookmarks open on start; with nothing selected the app stays on the blank welcome page and opens no tab',
+    startWithDefaultTab: 'open default tab when app start',
+    startWithDefaultTabDesc: 'Applies only when no startup bookmark is selected; with bookmarks selected, only they open',
+    startupBookmarkMissing: 'A startup bookmark no longer exists and was skipped',
+    startupBookmarkAllMissing: 'All startup bookmarks are gone, no tab was opened',
+    startupBookmarkAllMissingWithTab: 'All startup bookmarks are gone, a default tab was opened',
+    keepalive: 'Keepalive',
+    defaultKeepalive: 'enable keepalive by default',
+    defaultKeepaliveDesc: 'New tabs start with the session heartbeat (the heart icon) already on, so it does not have to be clicked per tab. This is not the "Keepalive interval" below - that one is the SSH transport level probe',
+    keepaliveMode: 'keepalive mode',
+    keepaliveModeInherit: 'follow the global setting',
+    keepaliveModeOn: 'always on',
+    keepaliveModeOff: 'always off',
+    sftpFollowSshPending: 'SFTP path follow is on, waiting for the terminal to report its current directory; if it stays like this, the shell integration did not activate',
+    sftpFollowSshNotWorking: 'SFTP path follow is on, but the terminal is not reporting its current directory, so the path will not follow'
+  }
+  var __forkPatch = { zh_cn: __forkZh, zh_tw: __forkZh, en_us: __forkEn }
+  Object.keys(__langMap).forEach(function (id) {
+    var lang = __langMap[id] && __langMap[id].lang
+    if (!lang) return
+    var add = __forkPatch[id] || __forkEn
+    Object.keys(add).forEach(function (key) {
+      if (!lang[key]) lang[key] = add[key]
+    })
+  })
+  window.langMap = __langMap
+  window.initLanguage = __initLocale.language || 'en_us'
+  window.getLang = (lang = (window.store && window.store.config && window.store.config.language) || window.initLanguage || 'en_us') => {
+    return (window.langMap || {})[lang] && (window.langMap || {})[lang].lang
+  }
+  window.translate = txt => {
+    var lang = window.getLang()
+    var str = (lang && lang[txt]) || txt
+    return window.capitalizeFirstLetter(str)
+  }
+}`
+
+let finalHtml = htmlContent.replace('/*__PRE_INIT__*/', preInit + '\n' + translateInit)
+fs.writeFileSync(targetFilePath, finalHtml, 'utf8')
