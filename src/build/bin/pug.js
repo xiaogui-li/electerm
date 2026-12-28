@@ -80,8 +80,6 @@ const preInit = `if (window.api && !window.pre) {\n${preSource}\n}`
 const translateInit = `
 if (!window.translate) {
   window.capitalizeFirstLetter = (string) => string.charAt(0).toUpperCase() + string.slice(1)
-  var __initLocale = (window.pre && window.pre.runSync('getInitLocale')) || {}
-  var __langMap = __initLocale.langMap || {}
   var __forkZh = {
     onStartBookmarksDesc: '勾选的书签会在启动时自动打开；一个都不勾选时，启动后停留在空白页，不会自动打开任何标签页',
     startWithDefaultTab: '启动时打开默认选项卡',
@@ -117,18 +115,24 @@ if (!window.translate) {
     sftpFollowSshNotWorking: 'SFTP path follow is on, but the terminal is not reporting its current directory, so the path will not follow'
   }
   var __forkPatch = { zh_cn: __forkZh, zh_tw: __forkZh, en_us: __forkEn }
-  Object.keys(__langMap).forEach(function (id) {
-    var lang = __langMap[id] && __langMap[id].lang
-    if (!lang) return
+  var __applyForkPatch = function (id, lang) {
     var add = __forkPatch[id] || __forkEn
     Object.keys(add).forEach(function (key) {
       if (!lang[key]) lang[key] = add[key]
     })
-  })
-  window.langMap = __langMap
-  window.initLanguage = __initLocale.language || 'en_us'
-  window.getLang = (lang = (window.store && window.store.config && window.store.config.language) || window.initLanguage || 'en_us') => {
-    return (window.langMap || {})[lang] && (window.langMap || {})[lang].lang
+    return lang
+  }
+  var __initLocale = (window.pre && window.pre.runSync('getLocale')) || {}
+  var __language = __initLocale.language || 'en_us'
+  var __lang = __applyForkPatch(__language, __initLocale.lang || {})
+  window.initLanguage = __language
+  window.getLang = (id = (window.store && window.store.config && window.store.config.language) || window.initLanguage) => {
+    if (id !== __language) {
+      var next = (window.pre && window.pre.runSync('getLocale', id)) || {}
+      __language = next.language || id
+      __lang = __applyForkPatch(__language, next.lang || {})
+    }
+    return __lang
   }
   window.translate = txt => {
     var lang = window.getLang()
@@ -137,5 +141,5 @@ if (!window.translate) {
   }
 }`
 
-let finalHtml = htmlContent.replace('/*__PRE_INIT__*/', preInit + '\n' + translateInit)
+const finalHtml = htmlContent.replace('/*__PRE_INIT__*/', preInit + '\n' + translateInit)
 fs.writeFileSync(targetFilePath, finalHtml, 'utf8')

@@ -42,6 +42,21 @@ async function prepare () {
     manifest.dependencies = Object.fromEntries(runtime.map(name => [name, pack.dependencies[name]]))
   }
 
+  // npm 10 (Node 22) rejects `$dep` override references when the referenced
+  // package is absent from the staged manifest. The root project's `tar` and
+  // `axios` are pruned by the runtime-only dependency list above, so drop any
+  // dangling override before installing staging dependencies.
+  if (manifest.overrides) {
+    for (const [key, value] of Object.entries(manifest.overrides)) {
+      const refs = typeof value === 'string'
+        ? [value]
+        : value && typeof value === 'object' ? Object.values(value) : []
+      if (refs.some(ref => typeof ref === 'string' && ref.startsWith('$') && !manifest.dependencies[ref.slice(1)])) {
+        delete manifest.overrides[key]
+      }
+    }
+  }
+
   fs.writeFileSync(resolve(app, 'package.json'), JSON.stringify(manifest, null, 2))
   if (fs.existsSync('package-lock.json')) {
     fs.copyFileSync('package-lock.json', resolve(app, 'package-lock.json'))
