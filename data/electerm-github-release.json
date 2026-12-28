@@ -1,17 +1,17 @@
 {
   "release": {
-    "body": "### 一、本仓库构建内容\n\n#### ✨ feat · 新增\n\n- 本次版本无新增功能，全部为合并上游后的适配与修复改动\n\n#### 🐛 fix · 修复\n\n- fix: 适配上游 7.0.6 按需语言字典，修复 HTML 早期初始化脚本调用已移除的 getInitLocale 导致的启动崩溃，并保留 fork 中文覆盖词条\n- fix: 适配上游 7.0.6 启动队列认证保护，消除重复请求提示符与认证单测失败，保留 SFTP 路径跟随与心跳静默\n- fix: 修复 npm 10（Node 22）构建 staging 时 overrides 中悬空 `$tar` / `$axios` 引用导致的安装失败\n- fix: 修复早期初始化脚本中 fork 词条字典的声明顺序，避免启动时读取未初始化变量\n\n#### 🔧 chore · 构建与版本\n\n- chore: 合并上游仓库 7.0.6，fork 核心定制（代理设置三态、自有更新源、四段版本号、keepalive、SFTP OSC 1337）全部保留\n- chore: 同步上游新增依赖（@serenity-kit/opaque、robotjs、ssh2-scp 3.3.3、语言包 2.6.0）\n- chore: 版本号递增至 7.0.6.1\n\n### 二、上游仓库 7.0.6 更新说明\n\n#### 重大更新\n\n- [远程] Electerm Remote：在局域网内共享和控制桌面\n- [sftp] SFTP 文件管理器新增可选的同步浏览\n- [terminal] 新增可选的 Ctrl+Tab 最近使用标签页切换（可在设置中开启）\n\n#### 新功能/界面/更新\n\n- [RDP] 内置 RDP 会话新增剪贴板文件传输面板\n- [widgets] 在线 widget 支持按分类和标签筛选\n- [UI] 侧边栏和添加菜单显示书签标签页数量\n- [ssh] 保存新连接、被拒绝密码以及 keyboard-interactive 的 SSH 密码提示结果，感谢 @chensln\n- [VNC] 在键盘粘贴前和重连后向 VNC 发送本地剪贴板内容，感谢 @arturict\n- [FTP] 新增忽略 PASV IP 和跳过 EPSV 的书签选项\n- [UI] 在线主题链接到对应的主题库页面\n- [terminal] 终端粘贴确认对话框中可编辑文本\n- [sftp] 支持将查找快捷键用于当前聚焦的 SFTP 列表，并支持输入法输入\n- [performance] 桌面端仅加载当前语言词典，iTerm 主题按需加载\n- [performance] 本地和 SSH 终端大量输出时保持 Ctrl+C 响应\n- [performance] 减少窗口恢复和首次渲染时的启动闪烁\n- [performance] 保留终端颜色，并在输出高峰时限制关键词高亮的工作量\n\n#### 问题修复\n\n- [Security] 升级 ssh2-scp 至 3.3.3，防止远程文件名执行命令\n- [Security] 从 MCP 和 AI 书签读取中隐藏包含凭据的会话字段\n- [terminal] telnet、VNC、RDP、SPICE 和 FTP 链接支持连接 IPv6 地址，感谢 @arturict\n- [RDP] 在 HTTP CONNECT 和原生 RDP 文件中为 IPv6 目标加方括号\n- [terminal] 修复终端启动恢复和网络设备兼容性问题，感谢 @forever765\n- [terminal] 修复 macOS 拼音输入法下终端会话中的中文标点问题\n- [terminal] 修复 dash 和 ksh 中可见的提示符括号，并避免 shell 集成标记占用 BusyBox ash 的提示符宽度，感谢 @arturict\n- [terminal] 在认证和启动脚本执行期间保护终端输入\n- [terminal] 快捷命令中保留来自剪贴板的美元符号，感谢 @arturict\n- [terminal] 高亮关键词后保留该行其余内容的颜色，感谢 @arturict\n- [terminal] 更新 xterm，避免关闭终端标签页时出现渲染错误\n- [ssh] 修复认证重试后 SSH 密码保存以及快速连接书签创建问题\n- [ssh] 防止导入的 SSH keepalive 间隔导致定时器溢出\n- [ssh] 导入 ssh 配置时读取 ServerAliveInterval 的时间单位，感谢 @arturict\n- [sftp] 防止 FTP 文件名冲突，并在截断后保留安全的传输文件名\n- [sftp] 防止批量重命名和回滚过程中文件被替换\n- [sftp] 修复 Unix 文件名中包含反斜杠时的路径问题，感谢 @arturict\n- [sftp] 在文件面板中保留字面目录项名称\n- [widgets] 文件重命名 widget 不再覆盖文件，感谢 @arturict\n- [UI] 修复书签没有用户名时标签页标题出现前导 @ 的问题，感谢 @chensln\n- [UI] 复制没有用户名的书签时保留其密码，感谢 @arturict\n- [UI] 将快速连接凭据与 FTP 和网页路径分离，并修复密码、用户名或网页路径中包含 @ 的快速连接链接，感谢 @arturict\n- [VNC] 将 VNC 键盘剪贴板同步限制为粘贴快捷键，感谢 @arturict\n- [UI] 字节大小和传输速度四舍五入进位时同步提升单位，感谢 @SwastikTripathi\n- [UI] 传输时间补齐分钟和秒的位数，感谢 @DaniilPak\n- [AI] AI token 数量四舍五入进位时使用对应单位显示，感谢 @SwastikTripathi\n- [widgets] 不再将两个辅助模块列为内置 widget，感谢 @m3tinbekar\n- [fix] 替换文件名中的 '*' 并将文件名限制为 255 个 UTF-8 字节，感谢 @baimocn\n\n下载：[https://electerm.org](https://electerm.org)\n",
-    "published_at": "2026-12-28T03:00:46Z",
+    "body": "### 一、本仓库构建内容\n\n#### ✨ feat · 新增\n\n- feat: 远程桌面列出全部本机网卡 IPv4 并支持手动填写监听地址，适配 3.1.x / 3.2.x 等自定义内网网段，监听仍限本机实际网卡\n- feat: Electerm Remote 书签配置与快捷连接同步放宽 IPv4 校验，允许配置任意合法 IPv4 地址\n\n#### 🐛 fix · 修复\n\n- 本次版本无修复项\n\n### 二、上游仓库 7.0.6 更新说明\n\n本次版本无上游更新，沿用上游 7.0.6。\n\n下载：[https://electerm.org](https://electerm.org)\n",
+    "published_at": "2026-12-28T09:29:59Z",
     "assets": [
       {
-        "name": "electerm-7.0.6.1-win-x64-installer.exe",
-        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.1/electerm-7.0.6.1-win-x64-installer.exe",
-        "size": 118473133
+        "name": "electerm-7.0.6.2-win-x64-installer.exe",
+        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.2/electerm-7.0.6.2-win-x64-installer.exe",
+        "size": 118473632
       },
       {
-        "name": "electerm-7.0.6.1-win-x64-installer.exe.blockmap",
-        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.1/electerm-7.0.6.1-win-x64-installer.exe.blockmap",
-        "size": 124632
+        "name": "electerm-7.0.6.2-win-x64-installer.exe.blockmap",
+        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.2/electerm-7.0.6.2-win-x64-installer.exe.blockmap",
+        "size": 124757
       }
     ]
   }
