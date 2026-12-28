@@ -12,8 +12,18 @@ const protocol = 'electerm-remote/2'
 const dualProtocol = 'electerm-remote/3'
 const tlsOptions = { minVersion: 'TLSv1.3', ALPNProtocols: [dualProtocol, protocol] }
 
+/**
+ * Validate a usable IPv4 address for Electerm Remote. Any valid IPv4 is allowed
+ * so custom internal ranges such as 3.1.x / 3.2.x can be listed and typed;
+ * binding is still restricted to local network interfaces.
+ *
+ * @author xiaogui
+ * @since 2026-12-28 16:50:48
+ * @param {string} address - IPv4 address to validate
+ * @returns {boolean} Whether the address is a usable IPv4
+ */
 function isLanAddress (address) {
-  return typeof address === 'string' && isIPv4(address) && /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|127\.)/.test(address)
+  return typeof address === 'string' && isIPv4(address) && address !== '0.0.0.0'
 }
 
 function addresses (includeInternal = false) {

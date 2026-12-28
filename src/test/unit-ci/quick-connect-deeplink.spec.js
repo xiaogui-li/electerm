@@ -646,7 +646,8 @@ test('Electerm Remote Quick Connect strings preserve passwords and validate LAN 
     assert.deepEqual(parse('electerm-remote://192.168.1.2'), remote)
     assert.deepEqual(parse('electerm-remote://:********@192.168.1.2:7443'), remote)
     assert.deepEqual(parse('electerm://:secret@192.168.1.2?type=electerm-remote'), { ...remote, password: 'secret' })
-    for (const address of ['example.com', '8.8.8.8', '10.0.0.256', 'user:pass@10.0.0.1', '10.0.0.1:0',
+    assert.deepEqual(parse('electerm-remote://3.2.25.226:7443'), { ...remote, host: '3.2.25.226' })
+    for (const address of ['example.com', '10.0.0.256', 'user:pass@10.0.0.1', '10.0.0.1:0',
       '10.0.0.1:70000', ':pass@10.0.0.1:', ':pass@10.0.0.1:123abc', ':pass@10.0.0.1:1.5']) {
       assert.equal(parse('electerm-remote://' + address), null, address)
     }

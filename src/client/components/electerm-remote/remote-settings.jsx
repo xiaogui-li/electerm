@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { auto } from 'manate/react'
-import { Badge, Button, Input, InputNumber, Radio, Select, Space, Switch } from 'antd'
+import { AutoComplete, Badge, Button, Input, InputNumber, Radio, Space, Switch } from 'antd'
 import { CopyOutlined, PlayCircleOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons'
 import { copy } from '../../common/clipboard'
 import { maskIPv4 } from '../../common/is-ip.js'
@@ -10,6 +10,7 @@ import { SettingsHeader, SettingsSection } from '../setting-panel/settings-layou
 import ActiveSessions from './active-sessions'
 import RemoteQuickConnect from './remote-quick-connect'
 import { savePreferences, setPassword, startHost, stopHost } from './host'
+import { isLanAddress } from './lan.js'
 import { characterRange, hostActionLabel, hostStatusLabel, passwordLabel } from './labels'
 import './remote.styl'
 
@@ -72,22 +73,31 @@ function TemporaryPassword ({ endpoint }) {
   )
 }
 
+/**
+ * Render Electerm Remote host settings with all local IPv4 interfaces listed
+ * and a manually editable address field. Binding is validated by the main
+ * process against the actual local interfaces.
+ *
+ * @author xiaogui
+ * @since 2026-12-28 16:50:50
+ */
 export default auto(function RemoteSettings () {
   const { preferences, step, error, passwordMode, savingPassword } = window.store.remoteHost
   const hasPassword = passwordMode !== 'temporary'
   const [password, setDraft] = useState('')
   const [addresses, setAddresses] = useState(null)
   const [addressError, setAddressError] = useState('')
+  const [draftHost, setDraftHost] = useState()
   const [draftPort, setDraftPort] = useState()
   const [refresh, setRefresh] = useState(0)
   const idle = step === 'idle' || step === 'error'
   const connected = step === 'connected'
-  const host = preferences?.host || addresses?.[0]
+  const host = draftHost !== undefined ? draftHost : (preferences?.host || addresses?.[0] || '')
   const { hideIP } = window.store.config
   const displayHost = hideIP ? maskIPv4(host) : host
   const port = draftPort === undefined ? preferences?.port : draftPort
   const validPort = Number.isInteger(port) && port > 0 && port <= 65535
-  const valid = addresses?.includes(host) && validPort
+  const valid = isLanAddress(host) && validPort
   const hidden = connected || step === 'connecting'
   const endpoint = valid && !savingPassword && { host, port, displayHost }
   const autoLabel = e('remoteListenOnStart')
@@ -99,7 +109,7 @@ export default auto(function RemoteSettings () {
     window.pre.runGlobalAsync('remoteDesktop', 'addresses').then(list => {
       if (disposed) return
       setAddresses(list)
-      setAddressError(list.length ? '' : e('remoteLanRequired'))
+      setAddressError('')
     }).catch(err => {
       if (!disposed) setAddressError(err.message)
     })
@@ -122,7 +132,7 @@ export default auto(function RemoteSettings () {
     startHost()
   }
 
-  const missing = host && addresses && !addresses.includes(host)
+  const missing = draftHost === undefined && host && addresses && !addresses.includes(host)
   const diagnostic = addressError || (missing ? e('remoteLanUnavailable') : error)
   return (
     <div className='preferences remote-settings'>
@@ -195,12 +205,16 @@ export default auto(function RemoteSettings () {
           <label className='preferences-label' htmlFor='remote-address'>{hostLabel}</label>
           <div className='preferences-control remote-address'>
             <Space.Compact block>
-              <Select
+              <AutoComplete
                 id='remote-address' aria-label={hostLabel} value={host}
                 disabled={!idle || !preferences}
-                labelRender={() => displayHost} title={displayHost}
-                options={(addresses || []).map(value => ({ value, label: value }))}
-                onChange={host => save({ host })}
+                title={displayHost}
+                options={(addresses || []).map(value => ({ value }))}
+                onChange={value => setDraftHost(value)}
+                onSelect={value => { setDraftHost(value); save({ host: value }) }}
+                onBlur={() => {
+                  if (isLanAddress(host) && host !== preferences?.host) save({ host })
+                }}
               />
               <Button
                 aria-label={e('refresh')} icon={<ReloadOutlined />} disabled={!idle}

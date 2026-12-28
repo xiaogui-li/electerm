@@ -25,11 +25,19 @@ const SUPPORTED_PROTOCOLS = ['ssh', 'telnet', 'vnc', 'rdp', 'spice', 'serial', '
 
 const REMOTE_PASSWORD_MASK = '********'
 
+/**
+ * Validate a usable IPv4 endpoint for an Electerm Remote bookmark or link.
+ * Kept identical to the main-process validator so custom internal ranges
+ * such as 3.1.x / 3.2.x work across settings, bookmarks and Quick Connect.
+ *
+ * @author xiaogui
+ * @since 2026-12-28 16:50:49
+ * @param {string} host - IPv4 host to validate
+ * @returns {boolean} Whether the host is a usable IPv4
+ */
 function isRemoteLanAddress (host) {
-  return typeof host === 'string' &&
-    /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|127\.)/.test(host) &&
-    host.split('.').length === 4 &&
-    host.split('.').every(part => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)
+  return typeof host === 'string' && host !== '0.0.0.0' &&
+    /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(host)
 }
 
 /**

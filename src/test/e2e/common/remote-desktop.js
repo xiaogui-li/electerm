@@ -355,7 +355,7 @@ module.exports = async function remoteDesktop () {
     await sharing.evaluate(() => window.store.setConfig({ hideIP: true }))
     const maskedSuffix = '@127.0.*.*:' + port
     await expect(tempLink).toHaveValue('electerm-remote://:' + reusable + maskedSuffix)
-    await expect(sharing.locator('.remote-address')).toContainText('127.0.*.*')
+    await expect(sharing.locator('.remote-address input')).toHaveValue('127.0.*.*')
     await expect(sharing.locator('.remote-address [title="127.0.0.1"]')).toHaveCount(0)
     await tempLink.selectText()
     await tempLink.press('ControlOrMeta+c')
@@ -377,7 +377,7 @@ module.exports = async function remoteDesktop () {
     await expect(hostSessions.getByRole('listitem')).toContainText('Incoming · 127.0.0.1')
     await sharing.evaluate(() => window.store.setConfig({ hideIP: true }))
     await expect(sharing.locator('.remote-code')).toHaveText('127.0.*.*:' + port)
-    await expect(sharing.locator('.remote-address')).toContainText('127.0.*.*')
+    await expect(sharing.locator('.remote-address input')).toHaveValue('127.0.*.*')
     await expect(hostSessions.getByRole('listitem')).toContainText('Incoming · 127.0.*.*')
     await sharing.evaluate(() => window.store.setConfig({ hideIP: false }))
     await expect(hostSessions.getByRole('button')).toHaveCount(1)

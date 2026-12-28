@@ -199,12 +199,15 @@ test('connection refusal retries are bounded and stop when the viewer closes', a
   assert.equal(dial.mock.callCount(), 6)
 })
 
-test('bookmark validation and signaling agree on private IPv4 and loopback addresses', async () => {
+test('bookmark validation and signaling agree on usable IPv4 addresses', async () => {
   const client = await import('../../client/components/electerm-remote/lan.js')
-  const valid = [loopback, '10.0.0.1', '172.16.0.1', '172.31.255.254', '192.168.1.5']
+  const valid = [
+    loopback, '10.0.0.1', '172.16.0.1', '172.31.255.254', '192.168.1.5',
+    '3.1.4.5', '3.2.25.226', '203.0.113.2', '8.8.8.8'
+  ]
   const invalid = [
-    '0.0.0.0', '172.15.0.1', '172.32.0.1', '192.169.0.1', '203.0.113.2', '::1',
-    'localhost', '10.1.2', '10.1.2.256', '10.01.2.3', '10.1.2.3:7443', null, [loopback]
+    '0.0.0.0', '::1', 'localhost', '10.1.2', '10.1.2.256', '10.01.2.3',
+    '10.1.2.3:7443', null, [loopback]
   ]
   for (const address of [...valid, ...invalid]) {
     assert.equal(isLanAddress(address), valid.includes(address), JSON.stringify(address))
