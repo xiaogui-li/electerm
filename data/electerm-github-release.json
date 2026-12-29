@@ -1,17 +1,17 @@
 {
   "release": {
-    "body": "### 一、本仓库构建内容\n\n#### ✨ feat · 新增\n\n- feat: 远程桌面列出全部本机网卡 IPv4 并支持手动填写监听地址，适配 3.1.x / 3.2.x 等自定义内网网段，监听仍限本机实际网卡\n- feat: Electerm Remote 书签配置与快捷连接同步放宽 IPv4 校验，允许配置任意合法 IPv4 地址\n\n#### 🐛 fix · 修复\n\n- 本次版本无修复项\n\n### 二、上游仓库 7.0.6 更新说明\n\n本次版本无上游更新，沿用上游 7.0.6。\n\n下载：[https://electerm.org](https://electerm.org)\n",
-    "published_at": "2026-12-28T09:29:59Z",
+    "body": "### 一、本仓库构建内容\n\n#### ✨ feat · 新增\n\n- feat: Electerm Remote 固定密码输入/保存后显示完整快速连接链接与复制按钮，临时密码+固定密码模式同时展示两条链接；修复固定密码模式下「启动共享」与「保存密码」按钮变灰死循环，非法密码长度给出明确提示\n- feat: Electerm Remote 新增书签提供快速连接解析输入框，粘贴 `electerm-remote://` 链接后一键回填主机、端口与密码\n- feat: Electerm Remote 设置页新增画质分组，清晰度（自动/1080p/720p/540p）与帧率（15/30/60 fps）独立可调并持久化，采集端同步应用分辨率、帧率、码率上限与降级策略；60fps 解除 30fps 上限并优先保帧率\n\n#### 🐛 fix · 修复\n\n- 本次版本无修复项\n\n### 二、上游仓库 7.0.6 更新说明\n\n本次版本无上游更新，沿用上游 7.0.6。\n\n下载：[https://electerm.org](https://electerm.org)\n",
+    "published_at": "2026-12-29T04:33:43Z",
     "assets": [
       {
-        "name": "electerm-7.0.6.2-win-x64-installer.exe",
-        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.2/electerm-7.0.6.2-win-x64-installer.exe",
-        "size": 118473632
+        "name": "electerm-7.0.6.3-win-x64-installer.exe",
+        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.3/electerm-7.0.6.3-win-x64-installer.exe",
+        "size": 118475270
       },
       {
-        "name": "electerm-7.0.6.2-win-x64-installer.exe.blockmap",
-        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.2/electerm-7.0.6.2-win-x64-installer.exe.blockmap",
-        "size": 124757
+        "name": "electerm-7.0.6.3-win-x64-installer.exe.blockmap",
+        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.3/electerm-7.0.6.3-win-x64-installer.exe.blockmap",
+        "size": 124734
       }
     ]
   }
