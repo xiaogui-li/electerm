@@ -160,6 +160,7 @@ test('the host refreshes printable key labels and stops watching when sharing en
       iceGatheringState = 'complete'
       localDescription = { sdp: 'answer' }
       addTrack () {}
+      getSenders () { return [] }
       async setRemoteDescription () {}
       async setLocalDescription () {}
       close () {}

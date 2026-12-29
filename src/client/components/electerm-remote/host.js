@@ -1,5 +1,6 @@
 import { remotePeer } from './peer.js'
 import { remotePort } from './lan.js'
+import { normalizeQuality } from './quality.js'
 import { maskIPv4 } from '../../common/is-ip.js'
 import message from '../common/message'
 
@@ -11,11 +12,12 @@ let savedAutoStart = false
 
 export function savePreferences (preferences) {
   const state = window.store.remoteHost
-  const { host, port, autoStart } = preferences
-  state.preferences = { host, port, autoStart }
+  const { host, port, autoStart, resolution, frameRate } = preferences
+  const quality = normalizeQuality({ resolution, frameRate })
+  state.preferences = { host, port, autoStart, ...quality }
   const request = saving.then(async () => {
     try {
-      await window.pre.runGlobalAsync('remoteDesktop', 'savePreferences', null, { host, port, autoStart })
+      await window.pre.runGlobalAsync('remoteDesktop', 'savePreferences', null, { host, port, autoStart, ...quality })
       savedAutoStart = autoStart
     } catch (err) {
       // A newer queued write may carry the same switch value.
@@ -30,7 +32,7 @@ export function savePreferences (preferences) {
 export function startHost (autoStart = false) {
   if (peer || window.store.remoteHost.savingPassword) return
   const state = window.store.remoteHost
-  const { host, port } = state.preferences
+  const { host, port, resolution, frameRate } = state.preferences
   Object.assign(state, { step: 'starting', error: '' })
   peer = remotePeer((type, value, stopped) => {
     if (type === 'listening') state.passwordMode = value
@@ -48,7 +50,7 @@ export function startHost (autoStart = false) {
     }
     state.step = type
   })
-  peer.listen(host, port, autoStart)
+  peer.listen(host, port, autoStart, { resolution, frameRate })
 }
 
 export function stopHost () {
@@ -80,7 +82,13 @@ export function initHost () {
   ]).then(([saved, passwordMode]) => {
     if (disposed) return
     state.passwordMode = passwordMode
-    state.preferences = saved || { host: '', port: remotePort, autoStart: false }
+    state.preferences = {
+      host: '',
+      port: remotePort,
+      autoStart: false,
+      ...normalizeQuality(),
+      ...saved
+    }
     savedAutoStart = saved?.autoStart === true
     if (savedAutoStart) startHost(true)
   }).catch(err => {

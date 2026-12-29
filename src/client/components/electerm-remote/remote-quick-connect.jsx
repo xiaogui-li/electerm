@@ -7,10 +7,10 @@ import { passwordLabel } from './labels'
 
 const e = window.translate
 
-export default function RemoteQuickConnect ({ host, displayHost, port, temporary }) {
-  const label = `${e('quickConnect')} · ${passwordLabel('temporary')}`
+export default function RemoteQuickConnect ({ host, displayHost, port, password, kind = 'static' }) {
+  const label = `${e('quickConnect')} · ${passwordLabel(kind)}`
   const copyLabel = `${e('copy')} · ${label}`
-  const format = host => stringifyQuickConnect({ type: terminalRemoteType, host, port, password: temporary })
+  const format = host => stringifyQuickConnect({ type: terminalRemoteType, host, port, password })
   const copyLink = () => copy(format(host))
 
   return (

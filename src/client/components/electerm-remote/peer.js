@@ -1,4 +1,5 @@
 import { readNativeKeyLayout } from '../shortcuts/native-hotkey.js'
+import { captureConstraints, encodingParameters } from './quality.js'
 
 // Keep live peer handles outside the UI store. A reconnect in the same tab
 // has a new id, so a stale disconnect action cannot close its replacement.
@@ -32,7 +33,7 @@ export function remotePeer (update, video, tabId) {
   const id = window.crypto.randomUUID()
   const pc = new window.RTCPeerConnection({ iceServers: [] })
   const call = (action, data) => window.pre.runGlobalAsync('remoteDesktop', action, id, data)
-  let stream, channel, timer, address, unwatchLayout
+  let stream, channel, timer, address, unwatchLayout, quality
   let closed = false
   const unsubscribe = window.api.onRemoteDesktop(({ id: target, type, value, stopped }) => {
     if (target !== id || closed) return
@@ -43,7 +44,7 @@ export function remotePeer (update, video, tabId) {
     if (type === 'authenticated') {
       address = value.viewer
       connecting()
-      return share(value.sdp)
+      return share(value.sdp, value.quality || quality)
     }
     if (type === 'answer') {
       connecting()
@@ -124,15 +125,13 @@ export function remotePeer (update, video, tabId) {
     channel.send(JSON.stringify(message))
   }
 
-  async function share (sdp) {
+  async function share (sdp, preferredQuality) {
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { max: 30 } },
-        audio: false
-      })
+      const enc = encodingParameters(preferredQuality)
+      stream = await navigator.mediaDevices.getDisplayMedia(captureConstraints(preferredQuality))
       if (closed) return stream.getTracks().forEach(track => track.stop())
       const [track] = stream.getVideoTracks()
-      track.contentHint = 'detail'
+      track.contentHint = enc.contentHint
       track.onended = () => close('Screen capture stopped.', true)
       // The viewer sends physical key positions. RobotJS looks up printable
       // characters in the host layout, which may be QWERTZ or AZERTY.
@@ -165,6 +164,15 @@ export function remotePeer (update, video, tabId) {
       }
       await pc.setRemoteDescription({ type: 'offer', sdp })
       pc.addTrack(track, stream)
+      const sender = pc.getSenders?.().find(item => item.track === track)
+      if (sender) {
+        const params = sender.getParameters()
+        if (!params.encodings || !params.encodings.length) params.encodings = [{}]
+        params.encodings[0].maxBitrate = enc.maxBitrate
+        params.encodings[0].maxFramerate = enc.maxFramerate
+        params.degradationPreference = enc.degradationPreference
+        await sender.setParameters(params).catch(() => {})
+      }
       const answer = await description(pc)
       if (!closed) await call('answer', answer)
     } catch (err) { fail(err) }
@@ -172,7 +180,10 @@ export function remotePeer (update, video, tabId) {
 
   return {
     setFocus: active => call('focus', active).catch(fail),
-    listen: (host, port, autoStart) => call('listen', { host, port, autoStart }).catch(fail),
+    listen: (host, port, autoStart, preferredQuality) => {
+      quality = preferredQuality
+      return call('listen', { host, port, autoStart, ...preferredQuality }).catch(fail)
+    },
     connect,
     send,
     close

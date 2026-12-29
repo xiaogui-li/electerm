@@ -26,6 +26,7 @@ import HostCheck from './host-check.jsx'
 import SshHostSelector from './ssh-host-selector.jsx'
 import SshAuthTypeSelector from './ssh-auth-type-selector.jsx'
 import SshAuthSelector from './ssh-auth-selector.jsx'
+import RemoteBookmarkParser from '../../electerm-remote/remote-bookmark-parser.jsx'
 import CategorySelect from './category-select.jsx'
 import ExternalLink from '../../common/external-link.jsx'
 const Fragment = React.Fragment
@@ -47,6 +48,7 @@ const commonRenderTypes = new Set([
 // Editors and notices get a full-width block in the card.
 const wideFieldTypes = new Set([
   'sshAuthTypeSelector',
+  'remoteQuickConnectParser',
   'runScripts',
   'terminalBackground',
   'execSettings',
@@ -271,6 +273,8 @@ function renderCustomItem (item, form, ctxProps) {
           {...item.props}
         />
       )
+    case 'remoteQuickConnectParser':
+      return <RemoteBookmarkParser key={name} form={form} />
     default:
       console.warn(`Unknown field type: ${type}`)
       return null

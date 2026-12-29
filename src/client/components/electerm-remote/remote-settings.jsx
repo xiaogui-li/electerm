@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react'
 import { auto } from 'manate/react'
-import { AutoComplete, Badge, Button, Input, InputNumber, Radio, Space, Switch } from 'antd'
+import { AutoComplete, Badge, Button, Input, InputNumber, Radio, Select, Space, Switch } from 'antd'
 import { CopyOutlined, PlayCircleOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons'
 import { copy } from '../../common/clipboard'
 import { maskIPv4 } from '../../common/is-ip.js'
 import { electermRemoteWikiLink, terminalRemoteLabel } from '../../common/constants'
 import HelpIcon from '../common/help-icon'
+import message from '../common/message'
 import { SettingsHeader, SettingsSection } from '../setting-panel/settings-layout'
 import ActiveSessions from './active-sessions'
 import RemoteQuickConnect from './remote-quick-connect'
 import { savePreferences, setPassword, startHost, stopHost } from './host'
 import { isLanAddress } from './lan.js'
+import { frameRates, normalizeQuality } from './quality.js'
 import { characterRange, hostActionLabel, hostStatusLabel, passwordLabel } from './labels'
 import './remote.styl'
 
@@ -68,7 +70,7 @@ function TemporaryPassword ({ endpoint }) {
         />
       </Space.Compact>
       {error && <span role='alert' className='settings-error'>{error}</span>}
-      {endpoint && current && <RemoteQuickConnect {...endpoint} temporary={current.password} />}
+      {endpoint && current && <RemoteQuickConnect {...endpoint} password={current.password} kind='temporary' />}
     </>
   )
 }
@@ -79,12 +81,13 @@ function TemporaryPassword ({ endpoint }) {
  * process against the actual local interfaces.
  *
  * @author xiaogui
- * @since 2026-12-28 16:50:50
+ * @since 2026-12-29 12:20:31
  */
 export default auto(function RemoteSettings () {
   const { preferences, step, error, passwordMode, savingPassword } = window.store.remoteHost
   const hasPassword = passwordMode !== 'temporary'
   const [password, setDraft] = useState('')
+  const [savedStaticPassword, setSavedStaticPassword] = useState('')
   const [addresses, setAddresses] = useState(null)
   const [addressError, setAddressError] = useState('')
   const [draftHost, setDraftHost] = useState()
@@ -100,9 +103,13 @@ export default auto(function RemoteSettings () {
   const valid = isLanAddress(host) && validPort
   const hidden = connected || step === 'connecting'
   const endpoint = valid && !savingPassword && { host, port, displayHost }
+  const passwordValid = !password.trim() ||
+    (password.trim().length >= minPasswordLength && password.length <= maxPasswordLength)
+  const staticLinkPassword = password.trim() ? password : savedStaticPassword
   const autoLabel = e('remoteListenOnStart')
   const staticLabel = passwordLabel('static')
   const hostLabel = `${e('host')} (IPv4)`
+  const quality = normalizeQuality(preferences)
 
   useEffect(() => {
     let disposed = false
@@ -118,16 +125,28 @@ export default auto(function RemoteSettings () {
 
   function save (change) {
     // The port may have been edited while the old interface was unavailable.
-    savePreferences({ ...preferences, host, port: validPort ? port : preferences.port, ...change })
+    savePreferences({
+      ...preferences,
+      ...quality,
+      host,
+      port: validPort ? port : preferences.port,
+      ...change
+    })
   }
 
   async function changePassword (value) {
     if (await setPassword(value, passwordMode === 'both')) {
+      setSavedStaticPassword(value === null ? '' : value)
       setDraft('')
     }
   }
 
-  function start () {
+  async function start () {
+    if (!passwordValid) {
+      message.error(e('remotePasswordLength'))
+      return
+    }
+    if (password.trim() && !await changePassword(password)) return
     save()
     startHost()
   }
@@ -144,7 +163,7 @@ export default auto(function RemoteSettings () {
             <strong>{hostStatusLabel(step)}</strong>
           </div>
           {idle
-            ? <Button type='primary' icon={<PlayCircleOutlined />} disabled={!preferences || !valid || savingPassword || !!password} onClick={start}>{hostActionLabel('start', 'sharing')}</Button>
+            ? <Button type='primary' icon={<PlayCircleOutlined />} disabled={!preferences || !valid || savingPassword} onClick={start}>{hostActionLabel('start', 'sharing')}</Button>
             : <Button danger icon={<StopOutlined />} onClick={stopHost}>{hostActionLabel('stop', connected ? 'sharing' : 'listening')}</Button>}
         </div>
         {!idle && (
@@ -185,7 +204,7 @@ export default auto(function RemoteSettings () {
                   onChange={ev => setDraft(ev.target.value)}
                 />
                 <Button
-                  disabled={savingPassword || password.trim().length < minPasswordLength}
+                  disabled={savingPassword || !password.trim()}
                   onClick={() => changePassword(password)}
                 >
                   {e(hasPassword ? 'update' : 'savePassword')}
@@ -196,6 +215,10 @@ export default auto(function RemoteSettings () {
                   </Button>
                 )}
               </Space>
+              {!passwordValid && <span role='alert' className='settings-error'>{e('remotePasswordLength')}</span>}
+              {endpoint && staticLinkPassword && (
+                <RemoteQuickConnect {...endpoint} password={staticLinkPassword} />
+              )}
             </div>
           )}
         </SettingsSection>
@@ -242,6 +265,38 @@ export default auto(function RemoteSettings () {
               onChange={autoStart => save({ autoStart })}
             />
           </div>
+        </div>
+      </SettingsSection>
+      <SettingsSection title={e('remoteQuality')}>
+        <div className='preferences-row'>
+          <label className='preferences-label' htmlFor='remote-resolution'>{e('remoteResolution')}</label>
+          <div className='preferences-control'>
+            <Select
+              id='remote-resolution' aria-label={e('remoteResolution')}
+              disabled={!idle || !preferences} value={quality.resolution}
+              options={[
+                { value: 'auto', label: e('auto') },
+                { value: '1080p', label: '1920 × 1080' },
+                { value: '720p', label: '1280 × 720' },
+                { value: '540p', label: '960 × 540' }
+              ]}
+              onChange={resolution => save({ resolution })}
+            />
+          </div>
+        </div>
+        <div className='preferences-row'>
+          <label className='preferences-label' htmlFor='remote-frame-rate'>{e('remoteFrameRate')}</label>
+          <div className='preferences-control'>
+            <Select
+              id='remote-frame-rate' aria-label={e('remoteFrameRate')}
+              disabled={!idle || !preferences} value={quality.frameRate}
+              options={frameRates.map(value => ({ value, label: `${value} fps` }))}
+              onChange={frameRate => save({ frameRate })}
+            />
+          </div>
+        </div>
+        <div className='preferences-row'>
+          <span className='settings-hint'>{e('remoteQualityHint')}</span>
         </div>
       </SettingsSection>
     </div>

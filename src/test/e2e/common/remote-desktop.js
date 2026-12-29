@@ -140,8 +140,10 @@ module.exports = async function remoteDesktop () {
     await expect(visiblePassword).toHaveValue(/^[a-zA-Z0-9_-]{16}$/)
     const temporary = await visiblePassword.inputValue()
     const tempLabel = e('quickConnect') + ' · Temporary password'
+    const staticLabel = e('quickConnect') + ' · Static password'
     const invitations = sharing.locator('.remote-settings .remote-quick-connect')
     const tempLink = sharing.getByLabel(tempLabel, { exact: true })
+    const staticLink = sharing.getByLabel(staticLabel, { exact: true })
     const copyTempLink = sharing.getByRole('button', { name: e('copy') + ' · ' + tempLabel })
     // After a network change, the saved address may be unavailable. Edit
     // the port first, then choose a new interface without starting yet.
@@ -155,7 +157,7 @@ module.exports = async function remoteDesktop () {
     const suffix = '@127.0.0.1:' + port
     await expect(tempLink).toHaveValue('electerm-remote://:' + temporary + suffix)
     const saved = () => sharing.evaluate(() => window.pre.runGlobalAsync('remoteDesktop', 'preferences'))
-    await expect.poll(saved).toEqual({ host: '127.0.0.1', port, autoStart: false })
+    await expect.poll(saved).toEqual({ host: '127.0.0.1', port, autoStart: false, resolution: '1080p', frameRate: 30 })
     await sharing.getByText('Start sharing', { exact: true }).click()
     await expect(sharing.locator('.remote-code')).toHaveText('127.0.0.1:' + port)
     await expect(sharing.locator('.remote-settings [role=status]')).toHaveText('Waiting for connection')
@@ -253,13 +255,14 @@ module.exports = async function remoteDesktop () {
     const both = sharing.getByRole('radio', { name: 'Static password + Temporary password' })
     await expect(onlyStatic).toBeChecked()
     await expect(sharing.locator('#remote-static-password')).toHaveValue('')
-    await expect(invitations).toHaveCount(0)
+    await expect(invitations).toHaveCount(1)
+    await expect(staticLink).toHaveValue('electerm-remote://:' + encodeURIComponent(password) + suffix + '?encodedUserInfo=1')
     await both.click()
     await expect(both).toBeChecked()
     await expect(tempLink).toBeVisible()
-    await expect(invitations).toHaveCount(1)
+    await expect(invitations).toHaveCount(2)
     await startup.click()
-    await expect.poll(saved).toEqual({ host: '127.0.0.1', port, autoStart: true })
+    await expect.poll(saved).toEqual({ host: '127.0.0.1', port, autoStart: true, resolution: '1080p', frameRate: 30 })
     // Auto-start may run after the lock-screen event has already fired.
     await host.evaluate(({ powerMonitor }) => { powerMonitor.getSystemIdleState = () => 'locked' })
     await sharing.reload()
@@ -444,7 +447,7 @@ module.exports = async function remoteDesktop () {
     await hostSessions.getByRole('button', { name: e('disconnect') }).click()
     await expect(remote).toHaveAccessibleName('Electerm Remote · Waiting for connection')
     await startup.click()
-    await expect.poll(saved).toEqual({ host: '127.0.0.1', port, autoStart: false })
+    await expect.poll(saved).toEqual({ host: '127.0.0.1', port, autoStart: false, resolution: '1080p', frameRate: 30 })
     await sharing.getByRole('button', { name: 'Stop listening' }).click()
     await sharing.reload()
     await sharing.waitForFunction(() => window.store?.remoteHost.preferences)

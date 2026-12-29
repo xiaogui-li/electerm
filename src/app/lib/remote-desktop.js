@@ -2,6 +2,7 @@ const { powerMonitor } = require('electron')
 const signaling = require('./remote-signaling')
 const passwords = require('./remote-password')
 const platform = require('./remote-platform')
+const quality = require('../common/remote-quality')
 const { setRemoteFocus } = require('./key-bind')
 
 // A viewer tab and a host invitation each own a signaling connection. Only
@@ -19,7 +20,7 @@ function temporaryPassword (owner, documentId) {
   return entry.password
 }
 
-function start (documents, documentId, id, hosting, { host, port, sdp, password, autoStart }) {
+function start (documents, documentId, id, hosting, { host, port, sdp, password, autoStart, resolution, frameRate }) {
   if (sessions.has(id) || (hosting && sharing)) throw new Error('Electerm Remote is already running.')
   // Auto-start can finish loading preferences after the lock event.
   if (powerMonitor.getSystemIdleState(1) === 'locked') throw new Error('Unlock the desktop before starting Electerm Remote.')
@@ -29,7 +30,7 @@ function start (documents, documentId, id, hosting, { host, port, sdp, password,
   const owner = documents.owner(documentId)
   const robot = hosting && platform.hostInput()
   const link = signaling.createSignaling(host, port, notify)
-  const entry = { documentId, link, hosting, robot }
+  const entry = { documentId, link, hosting, robot, quality: hosting ? quality.normalizeQuality({ resolution, frameRate }) : undefined }
   sessions.set(id, entry)
   if (hosting) sharing = entry
 
@@ -58,7 +59,10 @@ function start (documents, documentId, id, hosting, { host, port, sdp, password,
       if (!hosting) setRemoteFocus(owner, id, false)
     }
     if (documents.owner(documentId) === owner && !owner.isDestroyed()) {
-      owner.send('remote-desktop', { id, type, value, stopped: entry.stopped })
+      const payload = type === 'authenticated' && entry.quality
+        ? { ...value, quality: entry.quality }
+        : value
+      owner.send('remote-desktop', { id, type, value: payload, stopped: entry.stopped })
     }
   }
   documents.on('revoke', revoke)
@@ -88,11 +92,16 @@ function dispatch (documents, documentId, action, id, data) {
   // Keep listening preferences local to this installation, out of synced settings.
   if (action === 'preferences') return require('./last-state').get('remoteHost')
   if (action === 'savePreferences') {
-    const { host, port, autoStart } = data
+    const { host, port, autoStart, resolution, frameRate } = data
     if (!signaling.isLanAddress(host) || !Number.isInteger(port) || port < 1 || port > 65535) {
       throw new Error('Invalid Electerm Remote address or port.')
     }
-    return require('./last-state').set('remoteHost', { host, port, autoStart: autoStart === true })
+    return require('./last-state').set('remoteHost', {
+      host,
+      port,
+      autoStart: autoStart === true,
+      ...quality.normalizeQuality({ resolution, frameRate })
+    })
   }
   if (typeof id !== 'string' || !id || id.length > 64) throw new Error('Invalid remote session.')
   if (action === 'listen' || action === 'connect') {

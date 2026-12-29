@@ -95,7 +95,16 @@ if (!window.translate) {
     keepaliveModeOn: '总是开启',
     keepaliveModeOff: '总是关闭',
     sftpFollowSshPending: 'SFTP 路径跟随已开启，正在等待终端上报当前目录；若一直不变，说明 shell integration 没生效',
-    sftpFollowSshNotWorking: 'SFTP 路径跟随已开启，但终端没有上报当前目录，路径不会自动跟随'
+    sftpFollowSshNotWorking: 'SFTP 路径跟随已开启，但终端没有上报当前目录，路径不会自动跟随',
+    remotePasswordLength: '固定密码长度需为 12–256 个字符',
+    remoteQuickConnectParse: '解析快速连接',
+    remoteQuickConnectPlaceholder: '粘贴 electerm-remote://:密码@主机:端口 后点击解析',
+    remoteQuickConnectInvalid: '无法解析快速连接，请检查格式（仅支持 electerm-remote:// 链接）',
+    remoteQuickConnectFilled: '已回填主机、端口与密码',
+    remoteQuality: '画质',
+    remoteResolution: '清晰度',
+    remoteFrameRate: '帧率',
+    remoteQualityHint: '画质与帧率在下次开始共享时生效；60 fps 需要主机 CPU 与局域网带宽支持'
   }
   var __forkEn = {
     onStartBookmarksDesc: 'The selected bookmarks open on start; with nothing selected the app stays on the blank welcome page and opens no tab',
@@ -112,7 +121,16 @@ if (!window.translate) {
     keepaliveModeOn: 'always on',
     keepaliveModeOff: 'always off',
     sftpFollowSshPending: 'SFTP path follow is on, waiting for the terminal to report its current directory; if it stays like this, the shell integration did not activate',
-    sftpFollowSshNotWorking: 'SFTP path follow is on, but the terminal is not reporting its current directory, so the path will not follow'
+    sftpFollowSshNotWorking: 'SFTP path follow is on, but the terminal is not reporting its current directory, so the path will not follow',
+    remotePasswordLength: 'Use a password with 12 to 256 characters.',
+    remoteQuickConnectParse: 'parse quick connect',
+    remoteQuickConnectPlaceholder: 'Paste electerm-remote://:password@host:port and click parse',
+    remoteQuickConnectInvalid: 'Could not parse the link (only electerm-remote:// is supported)',
+    remoteQuickConnectFilled: 'Host, port and password filled',
+    remoteQuality: 'video quality',
+    remoteResolution: 'resolution',
+    remoteFrameRate: 'frame rate',
+    remoteQualityHint: 'Applies on the next share; 60 fps requires host CPU and LAN bandwidth'
   }
   var __forkPatch = { zh_cn: __forkZh, zh_tw: __forkZh, en_us: __forkEn }
   var __applyForkPatch = function (id, lang) {

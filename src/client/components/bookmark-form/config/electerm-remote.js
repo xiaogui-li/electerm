@@ -19,6 +19,7 @@ export default {
   initValues: props => createBaseInitValues(props, terminalRemoteType, { port: remotePort }),
   layout: formItemLayout,
   fields: [
+    { type: 'remoteQuickConnectParser', name: '__remoteQuickConnect__' },
     commonFields.category,
     commonFields.colorTitle,
     {
