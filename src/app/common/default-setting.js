@@ -53,6 +53,10 @@ module.exports = exports.default = {
   // - the heartbeat is runtime state that every new tab starts without, so
   // the user has to click the icon once per tab.
   defaultKeepalive: false,
+  // fork: interval of the session heartbeat (the '\n' written to the pty
+  // to reset bash's TMOUT), in milliseconds. Kept separate from the upstream
+  // transport-level keepaliveInterval above.
+  sessionKeepaliveInterval: 60000,
   screenReaderMode: false,
   autoRefreshWhenSwitchToSftp: false,
   addTimeStampToTermLog: false,

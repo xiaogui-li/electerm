@@ -38,6 +38,9 @@ export const configMixin = {
     if (prevProps.config.keywords !== props.config.keywords) {
       this.keywordAddon?.setKeywords(props.config.keywords)
     }
+    if (prevProps.config.sessionKeepaliveInterval !== props.config.sessionKeepaliveInterval) {
+      this.attachAddon?.setKeepaliveInterval?.(props.config.sessionKeepaliveInterval)
+    }
     for (const k of this.terminalConfigProps) {
       const { name, type } = k
       const prev = this.getValue(prevProps, type, name)

@@ -910,9 +910,10 @@ export default (Store) => {
       'terminalBackgroundTextSize',
       'terminalBackgroundTextColor',
       'terminalBackgroundTextFontFamily',
-      // fork: the session heartbeat switch, a per user preference that
-      // belongs with the other keepalive setting
-      'defaultKeepalive'
+      // fork: the session heartbeat switch and interval, per user preferences
+      // that belong with the other keepalive setting
+      'defaultKeepalive',
+      'sessionKeepaliveInterval'
     ]
     return pick(store.config, configSyncKeys)
   }

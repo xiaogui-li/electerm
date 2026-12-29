@@ -1292,10 +1292,34 @@ describe('output suppression', () => {
     assert.equal(addon.outputSuppressed, true, 'the prompt text may still be on its way')
 
     addon.writeToTerminal('[root@host:~]# ')
-    await new Promise(resolve => setTimeout(resolve, 300))
+    await new Promise(resolve => setTimeout(resolve, 400))
 
     assert.equal(written.join(''), '', 'the prompt text is swallowed as well')
     assert.equal(addon.outputSuppressed, false, 'and the window ends afterwards')
+  })
+
+  // A slow server can split the heartbeat redraw across chunks with a gap
+  // longer than the old 150ms quiet window; 300ms keeps the window open
+  // until the delayed prompt text arrives, while the 500ms hard cap still
+  // bounds the window.
+  test('the silent window stays open through 200ms of quiet and closes before 500ms', async () => {
+    const { addon, written } = await makeAddon()
+    const esc = String.fromCharCode(27)
+    const bel = String.fromCharCode(7)
+    addon._socket = { readyState: 1, send: () => {} }
+    addon._lineHasUnsubmittedInput = () => false
+    addon._lastDataTime = Date.now() - 10000
+    addon._lastInputTime = Date.now() - 10000
+    addon._keepaliveInterval = 3000
+    addon._checkKeepalive()
+
+    addon.writeToTerminal('\r\n' + esc + ']633;P;Cwd=/root' + bel + esc + ']633;A' + bel)
+    await new Promise(resolve => setTimeout(resolve, 200))
+    assert.equal(addon.outputSuppressed, true, 'still open after 200ms of quiet')
+
+    await new Promise(resolve => setTimeout(resolve, 200))
+    assert.equal(addon.outputSuppressed, false, 'closed after the 300ms quiet window')
+    assert.equal(written.join(''), '', 'nothing from the redraw reaches the terminal')
   })
 
   // The window must not swallow what comes after it - the command the user
@@ -1434,6 +1458,40 @@ describe('session keepalive', () => {
       goIdle(addon)
       addon._checkKeepalive()
       assert.deepEqual(sent, [JSON.stringify({ action: 'keepalive' })])
+    } finally {
+      addon.dispose()
+    }
+  })
+
+  test('the heartbeat interval comes from config and defaults to 60s', async () => {
+    const { default: AttachAddonCustom } = await loadModule()
+    const { term } = makeTerm()
+    const socket = { readyState: 1, send: () => {} }
+    const configured = new AttachAddonCustom(term, socket, false, 15000)
+    const fallback = new AttachAddonCustom(term, socket, false, 0)
+    try {
+      assert.equal(configured._keepaliveInterval, 15000)
+      assert.equal(fallback._keepaliveInterval, 60000, 'invalid values fall back to 60s')
+    } finally {
+      configured.dispose()
+      fallback.dispose()
+    }
+  })
+
+  test('setKeepaliveInterval updates the live timer and ignores invalid values', async () => {
+    const { addon } = await makeKeepaliveAddon()
+    try {
+      addon.setKeepalive(true)
+      const timer = addon._keepaliveTimer
+      addon.setKeepaliveInterval(15000)
+      assert.equal(addon._keepaliveInterval, 15000)
+      assert.notEqual(addon._keepaliveTimer, timer, 'the active timer is restarted')
+      addon.setKeepaliveInterval(0)
+      assert.equal(addon._keepaliveInterval, 15000, 'invalid values are ignored')
+      addon.setKeepalive(false)
+      addon.setKeepaliveInterval(30000)
+      assert.equal(addon._keepaliveInterval, 30000)
+      assert.equal(addon._keepaliveTimer, null, 'a disabled heartbeat stays disabled')
     } finally {
       addon.dispose()
     }

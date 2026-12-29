@@ -168,6 +168,12 @@ export default function commonGroups ({ config, store, save }) {
           label: <>{e('defaultKeepalive')} <span className='setting-desc'>{e('defaultKeepaliveDesc')}</span></>,
           wide: true
         },
+        {
+          key: 'sessionKeepaliveInterval',
+          step: 1000,
+          label: <>{e('sessionKeepaliveInterval')} <span className='setting-desc'>{e('sessionKeepaliveIntervalDesc')}</span></>,
+          wide: true
+        },
         'keyword2FA'
       ]
     },

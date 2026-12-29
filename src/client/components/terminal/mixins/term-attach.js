@@ -20,7 +20,8 @@ export const attachMixin = {
     this.attachAddon = new AttachAddon(
       this.term,
       this.socket,
-      isWin && !this.isRemote()
+      isWin && !this.isRemote(),
+      this.props.config?.sessionKeepaliveInterval
     )
     const { encode } = this.props.tab
     this.attachAddon.decoder = new TextDecoder(

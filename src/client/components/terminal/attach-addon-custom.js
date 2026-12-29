@@ -141,7 +141,10 @@ function visiblePromptText (raw) {
 // and show up on the screen. Closing the window after a short quiet period
 // keeps the heartbeat invisible, and still closes fast enough that a
 // keystroke typed right after it is not swallowed.
-const SUPPRESS_QUIET_MS = 150
+const SUPPRESS_QUIET_MS = 300
+// Default interval of the session heartbeat ('\n' written to the pty to
+// reset bash's TMOUT). Configurable via sessionKeepaliveInterval.
+const DEFAULT_SESSION_KEEPALIVE_INTERVAL = 60000
 
 function ansiSequenceEnd (str, start) {
   const type = str[start + 1]
@@ -270,7 +273,7 @@ export function truncateTerminalOutput (str, maxChars) {
 }
 
 export default class AttachAddonCustom {
-  constructor (term, socket, isWindowsShell) {
+  constructor (term, socket, isWindowsShell, sessionKeepaliveInterval = DEFAULT_SESSION_KEEPALIVE_INTERVAL) {
     this.term = term
     this.socket = socket
     this.isWindowsShell = isWindowsShell
@@ -306,7 +309,9 @@ export default class AttachAddonCustom {
     // (and the startup queue waiting on it) hanging.
     this.disposed = false
     this._keepaliveTimer = null
-    this._keepaliveInterval = 3000
+    this._keepaliveInterval = Number.isFinite(sessionKeepaliveInterval) && sessionKeepaliveInterval >= 1000
+      ? sessionKeepaliveInterval
+      : DEFAULT_SESSION_KEEPALIVE_INTERVAL
     // Characters typed on the current command line and not yet submitted.
     // Only a hint: the keepalive decision is made against the terminal buffer
     // (see _lineHasUnsubmittedInput), because escape sequences put text on the
@@ -1550,6 +1555,18 @@ export default class AttachAddonCustom {
       this._startKeepalive()
     } else {
       this._stopKeepalive()
+    }
+  }
+
+  // Apply a changed sessionKeepaliveInterval without requiring a new tab.
+  // Restarting the timer keeps the active heartbeat state intact.
+  setKeepaliveInterval = (ms) => {
+    if (!Number.isFinite(ms) || ms < 1000) {
+      return
+    }
+    this._keepaliveInterval = ms
+    if (this._keepaliveTimer) {
+      this._startKeepalive()
     }
   }
 

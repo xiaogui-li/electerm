@@ -107,6 +107,7 @@ export function pageSettings () {
     execMacArgs: strings,
     sshReadyTimeout: { ...number(100), description: 'SSH connection timeout in milliseconds' },
     keepaliveInterval: { ...number(0, 20000000), description: 'SSH keepalive interval in milliseconds' },
+    sessionKeepaliveInterval: { ...number(1000, 600000), description: 'Session heartbeat interval in milliseconds' },
     opacity: number(0, 1),
     scrollback: { type: 'integer', min: 1000, max: 0xffffffff },
     fontSize: number(5),
