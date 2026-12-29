@@ -1,17 +1,17 @@
 {
   "release": {
-    "body": "### 一、本仓库构建内容\n\n#### ✨ feat · 新增\n\n- feat: Electerm Remote 固定密码输入/保存后显示完整快速连接链接与复制按钮，临时密码+固定密码模式同时展示两条链接；修复固定密码模式下「启动共享」与「保存密码」按钮变灰死循环，非法密码长度给出明确提示\n- feat: Electerm Remote 新增书签提供快速连接解析输入框，粘贴 `electerm-remote://` 链接后一键回填主机、端口与密码\n- feat: Electerm Remote 设置页新增画质分组，清晰度（自动/1080p/720p/540p）与帧率（15/30/60 fps）独立可调并持久化，采集端同步应用分辨率、帧率、码率上限与降级策略；60fps 解除 30fps 上限并优先保帧率\n\n#### 🐛 fix · 修复\n\n- 本次版本无修复项\n\n### 二、上游仓库 7.0.6 更新说明\n\n本次版本无上游更新，沿用上游 7.0.6。\n\n下载：[https://electerm.org](https://electerm.org)\n",
-    "published_at": "2026-12-29T04:33:43Z",
+    "body": "### 一、本仓库构建内容\n\n#### ✨ feat · 新增\n\n- 设置-通用「默认开启 Keepalive」下新增「会话心跳间隔」（小字说明：防止服务器 TMOUT 超时断开），默认 60000 ms，可调范围 1000～600000 ms；修改后立即对已打开的标签生效，书签与全局配置同步\n\n#### 🐛 fix · 修复\n\n- 会话心跳静默窗口静默判定由 150ms 提升至 300ms（500ms 硬上限不变），减少高负载服务器（如 doris-01）在心跳重绘提示符时出现重复提示符\n\n### 二、上游仓库 7.0.6 更新说明\n\n本次版本无上游更新，沿用上游 7.0.6。\n\n下载：[https://electerm.org](https://electerm.org)\n",
+    "published_at": "2026-12-29T08:11:19Z",
     "assets": [
       {
-        "name": "electerm-7.0.6.3-win-x64-installer.exe",
-        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.3/electerm-7.0.6.3-win-x64-installer.exe",
-        "size": 118475270
+        "name": "electerm-7.0.6.5-win-x64-installer.exe",
+        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.5/electerm-7.0.6.5-win-x64-installer.exe",
+        "size": 118475338
       },
       {
-        "name": "electerm-7.0.6.3-win-x64-installer.exe.blockmap",
-        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.3/electerm-7.0.6.3-win-x64-installer.exe.blockmap",
-        "size": 124734
+        "name": "electerm-7.0.6.5-win-x64-installer.exe.blockmap",
+        "browser_download_url": "https://github.com/xiaogui-li/electerm/releases/download/v7.0.6.5/electerm-7.0.6.5-win-x64-installer.exe.blockmap",
+        "size": 124909
       }
     ]
   }
