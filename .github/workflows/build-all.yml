@@ -222,9 +222,6 @@ jobs:
           - script: build-mac
             runner: macos-15-intel
             globs: 'dist/electerm-*-mac-x64.dmg dist/electerm-*-mac-x64.dmg.blockmap'
-          - script: build-mac-arm
-            runner: macos-26
-            globs: 'dist/electerm-*-mac-arm64.dmg dist/electerm-*-mac-arm64.dmg.blockmap'
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -257,6 +254,51 @@ jobs:
         run: |
           shopt -s nullglob
           files=( ${{ matrix.globs }} )
+          echo "上传 ${#files[@]} 个文件: ${files[*]}"
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  # macOS arm64 在 macos-15-intel 上交叉构建（arm64 macOS runner 常排队超时）
+  mac-arm:
+    needs: create-release
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install setuptools
+      - run: npm config set legacy-peer-deps true
+      - run: npm i
+      - name: 构建期补丁
+        run: |
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 交叉构建 macOS arm64 dmg
+        env:
+          WORKFLOW_NAME: build-all
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          ARCHS: arm64
+          npm_config_arch: arm64
+          npm_config_target_arch: arm64
+        run: |
+          node -e "require('./src/build/bin/build-common').writeSrc('mac-arm64.dmg')"
+          find work/app -name '*.node' -path '*/build/Release/*' -delete
+          ./node_modules/.bin/electron-builder --mac --arm64 --publish never
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( dist/electerm-*-mac-arm64.dmg dist/electerm-*-mac-arm64.dmg.blockmap )
           echo "上传 ${#files[@]} 个文件: ${files[*]}"
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
           gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
@@ -303,7 +345,7 @@ jobs:
             globs: 'dist*/electerm-*-linux-x64.tar.gz dist*/electerm-*-linux-amd64.deb dist*/electerm-*-linux-x86_64.AppImage'
           - script: build-linux-rpm-snap
             keep_file: ''
-            globs: 'dist*/electerm-*-linux-x86_64.rpm dist*/electerm-*-linux-amd64.snap'
+            globs: 'dist*/electerm-*-linux-amd64.snap'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -337,6 +379,48 @@ jobs:
           shopt -s nullglob
           files=( ${{ matrix.globs }} )
           echo "上传 ${#files[@]} 个文件: ${files[*]}"
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  # build-linux-rpm-snap 在打 snap 前会删除 dist 中的 rpm，rpm 单独构建
+  linux-x64-rpm:
+    needs: create-release
+    runs-on: ubuntu-24.04
+    env:
+      USE_SYSTEM_FPM: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - name: 安装系统打包工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm fakeroot ruby-full
+          sudo gem install fpm
+      - run: npm config set legacy-peer-deps true
+      - run: npm i
+      - name: 构建期补丁
+        run: |
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建 x64 rpm
+        env:
+          WORKFLOW_NAME: build-all
+        run: |
+          node -e "require('./src/build/bin/build-common').writeSrc('linux-x86_64.rpm')"
+          ./node_modules/.bin/electron-builder --linux rpm --x64 --publish never
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( dist/electerm-*-linux-x86_64.rpm )
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
           gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
 
