@@ -30,7 +30,7 @@ on:
         description: '是否同时构建老系统兼容包（Win7 / macOS10 / 老 glibc / armv7l / loong64-legacy，依赖降级 Electron 22）'
         required: true
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
@@ -663,7 +663,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           shopt -s nullglob
-          files=( dist/electerm-*-mac10-x64.dmg )
+          files=( dist/electerm-*-mac10-x64.dmg dist/electerm-*-mac10-x64.dmg.blockmap )
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
           gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
 
@@ -737,11 +737,13 @@ jobs:
           node src/build/bin/patch-disable-publish.js
       - run: npm run b
       - run: npm run pb
-      - name: 构建老 glibc arm64/armv7l 兼容包
+      - name: 构建 armv7l 主线包与老 glibc arm64/armv7l 兼容包
         env:
           WORKFLOW_NAME: build-all
           KEEP_FILE: '1'
-        run: node src/build/bin/build-linux-arm-legacy
+        run: |
+          node src/build/bin/build-linux-arm
+          node src/build/bin/build-linux-arm-legacy
       - name: 上传产物到 Release
         if: ${{ inputs.upload }}
         env:
@@ -750,7 +752,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           shopt -s nullglob
-          files=( dist*/electerm-*-legacy.tar.gz dist*/electerm-*-legacy.deb dist*/electerm-*-legacy.rpm dist*/electerm-*-legacy.AppImage )
+          files=( dist*/electerm-*-linux-armv7l.* dist*/electerm-*-legacy.tar.gz dist*/electerm-*-legacy.deb dist*/electerm-*-legacy.rpm dist*/electerm-*-legacy.AppImage )
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
           gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
 
