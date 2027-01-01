@@ -244,7 +244,14 @@ jobs:
         env:
           WORKFLOW_NAME: build-all
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: node src/build/bin/${{ matrix.script }}
+        run: |
+          for i in 1 2 3; do
+            if node src/build/bin/${{ matrix.script }}; then exit 0; fi
+            echo "::warning::第 $i 次 dmg 构建失败，清理挂载后重试"
+            [ "$i" -eq 3 ] && exit 1
+            hdiutil detach -force /dev/disk2 2>/dev/null || true
+            sleep 5
+          done
       - name: 上传产物到 Release
         if: ${{ inputs.upload }}
         env:
@@ -289,7 +296,13 @@ jobs:
         run: |
           node -e "require('./src/build/bin/build-common').writeSrc('mac-arm64.dmg')"
           find work/app -name '*.node' -path '*/build/Release/*' -delete
-          ./node_modules/.bin/electron-builder --mac --arm64 --publish never
+          for i in 1 2 3; do
+            if ./node_modules/.bin/electron-builder --mac --arm64 --publish never; then exit 0; fi
+            echo "::warning::第 $i 次 dmg 构建失败，清理挂载后重试"
+            [ "$i" -eq 3 ] && exit 1
+            hdiutil detach -force /dev/disk2 2>/dev/null || true
+            sleep 5
+          done
       - name: 上传产物到 Release
         if: ${{ inputs.upload }}
         env:
