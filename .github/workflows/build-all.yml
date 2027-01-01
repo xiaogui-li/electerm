@@ -234,8 +234,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
-      - name: 禁用公证（自用无 Apple 开发者证书）
-        run: node -e "const fs=require('fs');const p='electron-builder.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.mac.notarize=false;fs.writeFileSync(p,JSON.stringify(j,null,2))"
+      - run: pip install setuptools
       - run: npm config set legacy-peer-deps true
       - run: npm i
       - name: 构建期补丁
@@ -247,6 +246,7 @@ jobs:
       - name: 构建 ${{ matrix.script }}
         env:
           WORKFLOW_NAME: build-all
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: node src/build/bin/${{ matrix.script }}
       - name: 上传产物到 Release
         if: ${{ inputs.upload }}
@@ -540,8 +540,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
-      - name: 禁用公证（自用无 Apple 开发者证书）
-        run: node -e "const fs=require('fs');const p='electron-builder.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.mac.notarize=false;fs.writeFileSync(p,JSON.stringify(j,null,2))"
+      - run: pip install setuptools
       - run: npm config set legacy-peer-deps true
       - run: node src/build/bin/use-legacy-deps.js
       - run: npm i && npm i -S @electron/rebuild@3.7.2
@@ -554,6 +553,7 @@ jobs:
       - name: 构建 macOS 10 兼容包
         env:
           WORKFLOW_NAME: build-all
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: node src/build/bin/build-mac-10
       - name: 上传产物到 Release
         if: ${{ inputs.upload }}

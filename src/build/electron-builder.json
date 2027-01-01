@@ -108,7 +108,7 @@
     "gatekeeperAssess": false,
     "entitlements": "./src/build/entitlements.plist",
     "entitlementsInherit": "./src/build/entitlements.plist",
-    "notarize": true
+    "notarize": false
   },
   "dmg": {
     "contents": [

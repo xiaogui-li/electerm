@@ -4,7 +4,7 @@ const path = require('path')
 const { createHash } = require('crypto')
 
 function prepareLinuxTar (dir, asset) {
-  if (!/^electerm-\d+\.\d+\.\d+-linux-[a-z0-9_]+(?:-legacy)?\.tar\.gz$/.test(asset)) {
+  if (!/^electerm-\d+(?:\.\d+)+-linux-[a-z0-9_]+(?:-legacy)?\.tar\.gz$/.test(asset)) {
     throw new Error('Unexpected Linux archive name: ' + asset)
   }
   const read = name => fs.readFileSync(path.join(__dirname, name), 'utf8')
