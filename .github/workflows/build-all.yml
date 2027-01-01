@@ -1,4 +1,4 @@
-# 一键构建 Windows NSIS 安装包与 Linux amd64/arm64 deb 包并上传至指定 Release
+# 一键构建主库全部非商店平台包并自动发版（Release 说明来自 .github/release-notes/<tag>.md）
 #
 # @author xiaogui
 # @since 2027/01/02 03:05:00
@@ -23,6 +23,11 @@ on:
         default: ''
       generate_notes:
         description: '说明文件不存在时是否由 GitHub 自动生成 Release 说明'
+        required: true
+        type: boolean
+        default: false
+      include_legacy:
+        description: '是否同时构建老系统兼容包（Win7 / macOS10 / 老 glibc / armv7l / loong64-legacy，依赖降级 Electron 22）'
         required: true
         type: boolean
         default: false
@@ -72,6 +77,7 @@ jobs:
             exit 1
           fi
 
+  # ---------------- Windows x64 ----------------
   win:
     needs: create-release
     runs-on: windows-2022
@@ -108,6 +114,154 @@ jobs:
             dist/electerm-*-win-x64-installer.exe.blockmap \
             -R "${{ github.repository }}" --clobber
 
+  win-x64-extra:
+    needs: create-release
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - script: build-win-tar
+            globs: 'dist/electerm-*-win-x64.tar.gz'
+          - script: build-win-loose
+            globs: 'dist/electerm-*-win-x64-loose.tar.gz'
+          - script: build-win-portable
+            globs: 'dist/electerm-*-win-x64-portable.tar.gz'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm config set legacy-peer-deps true
+      - run: npm i
+      - name: 构建期补丁
+        run: |
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建 ${{ matrix.script }}
+        env:
+          WORKFLOW_NAME: build-all
+        run: node src/build/bin/${{ matrix.script }}
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( ${{ matrix.globs }} )
+          echo "上传 ${#files[@]} 个文件: ${files[*]}"
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  # ---------------- Windows arm64 ----------------
+  win-arm64:
+    needs: create-release
+    runs-on: windows-11-arm
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - script: build-win-arm
+            globs: 'dist/electerm-*-win-arm64.tar.gz'
+          - script: build-win-nsis-arm
+            globs: 'dist/electerm-*-win-arm64-installer.exe dist/electerm-*-win-arm64-installer.exe.blockmap'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm install -g node-gyp
+      - run: npm config set legacy-peer-deps true
+      - run: npm i
+      - name: 构建期补丁
+        run: |
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建 ${{ matrix.script }}
+        env:
+          WORKFLOW_NAME: build-all
+        run: node src/build/bin/${{ matrix.script }}
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( ${{ matrix.globs }} )
+          echo "上传 ${#files[@]} 个文件: ${files[*]}"
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  # ---------------- macOS ----------------
+  mac:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - script: build-mac
+            runner: macos-15-intel
+            globs: 'dist/electerm-*-mac-x64.dmg dist/electerm-*-mac-x64.dmg.blockmap'
+          - script: build-mac-arm
+            runner: macos-15
+            globs: 'dist/electerm-*-mac-arm64.dmg dist/electerm-*-mac-arm64.dmg.blockmap'
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: 禁用公证（自用无 Apple 开发者证书）
+        run: node -e "const fs=require('fs');const p='electron-builder.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.mac.notarize=false;fs.writeFileSync(p,JSON.stringify(j,null,2))"
+      - run: npm config set legacy-peer-deps true
+      - run: npm i
+      - name: 构建期补丁
+        run: |
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建 ${{ matrix.script }}
+        env:
+          WORKFLOW_NAME: build-all
+        run: node src/build/bin/${{ matrix.script }}
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( ${{ matrix.globs }} )
+          echo "上传 ${#files[@]} 个文件: ${files[*]}"
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  # ---------------- Linux x64 ----------------
   linux-amd64:
     needs: create-release
     runs-on: ubuntu-24.04
@@ -135,6 +289,55 @@ jobs:
             dist/electerm-*-linux-amd64.deb \
             -R "${{ github.repository }}" --clobber
 
+  linux-x64-extra:
+    needs: create-release
+    runs-on: ubuntu-24.04
+    env:
+      USE_SYSTEM_FPM: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - script: build-linux-deb-tar
+            globs: 'dist*/electerm-*-linux-x64.tar.gz dist*/electerm-*-linux-amd64.deb dist*/electerm-*-linux-x86_64.AppImage'
+          - script: build-linux-rpm-snap
+            globs: 'dist*/electerm-*-linux-x86_64.rpm dist*/electerm-*-linux-amd64.snap'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - name: 安装系统打包工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm fakeroot ruby-full
+          sudo gem install fpm
+      - run: npm config set legacy-peer-deps true
+      - run: npm i
+      - name: 构建期补丁
+        run: |
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建 ${{ matrix.script }}
+        env:
+          WORKFLOW_NAME: build-all
+        run: node src/build/bin/${{ matrix.script }}
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( ${{ matrix.globs }} )
+          echo "上传 ${#files[@]} 个文件: ${files[*]}"
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  # ---------------- Linux arm64 ----------------
   linux-arm64:
     needs: create-release
     runs-on: ubuntu-24.04-arm
@@ -168,3 +371,324 @@ jobs:
           gh release upload "${{ inputs.tag }}" \
             dist/electerm-*-linux-arm64.deb \
             -R "${{ github.repository }}" --clobber
+
+  linux-arm64-extra:
+    needs: create-release
+    runs-on: ubuntu-24.04-arm
+    env:
+      USE_SYSTEM_FPM: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - name: 安装系统打包工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot rpm ruby-full
+          sudo gem install fpm
+      - run: npm config set legacy-peer-deps true
+      - run: npm i
+      - name: 四位版本号兼容补丁
+        run: node src/build/bin/patch-semver-four-part.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建 arm64 tar.gz / rpm / AppImage
+        env:
+          WORKFLOW_NAME: build-all
+        run: |
+          node -e "require('./src/build/bin/build-common').writeSrc('linux-arm64.tar.gz')"
+          ./node_modules/.bin/electron-builder --config.afterPack=./src/build/bin/prepare-linux-tar.js --linux tar.gz --arm64 --publish never
+          node -e "require('./src/build/bin/build-common').writeSrc('linux-arm64.rpm')"
+          ./node_modules/.bin/electron-builder --linux rpm --arm64 --publish never
+          node -e "const c=require('./src/build/bin/build-common');c.writeSrc('linux-arm64.AppImage');require('./src/build/bin/prepare-linux-arm').prepareArmAppImage()"
+          ./node_modules/.bin/electron-builder --linux AppImage --arm64 --publish never
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( dist/electerm-*-linux-arm64.tar.gz dist/electerm-*-linux-aarch64.rpm dist/electerm-*-linux-arm64.AppImage )
+          echo "上传 ${#files[@]} 个文件: ${files[*]}"
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  # ---------------- Linux 国产架构交叉编译 ----------------
+  linux-cross:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: loong64
+            runner: ubuntu-24.04
+            script: build-linux-loong64.sh
+            electron: '39.2.7'
+            toolchain: |
+              sudo add-apt-repository -y universe
+              sudo apt-get update
+              sudo apt-get install -y gcc-14-loongarch64-linux-gnu g++-14-loongarch64-linux-gnu binutils-loongarch64-linux-gnu || \
+                sudo apt-get install -y gcc-loongarch64-linux-gnu g++-loongarch64-linux-gnu binutils-loongarch64-linux-gnu
+              which loongarch64-linux-gnu-gcc 2>/dev/null || sudo ln -sf /usr/bin/loongarch64-linux-gnu-gcc-14 /usr/bin/loongarch64-linux-gnu-gcc || true
+              which loongarch64-linux-gnu-g++ 2>/dev/null || sudo ln -sf /usr/bin/loongarch64-linux-gnu-g++-14 /usr/bin/loongarch64-linux-gnu-g++ || true
+            out_dir: dist-loong64
+            globs: 'dist-loong64/electerm-*.tar.gz dist-loong64/electerm-*.deb'
+          - arch: riscv64
+            runner: ubuntu-24.04
+            script: build-linux-riscv64.sh
+            electron: '44.11.5'
+            toolchain: |
+              sudo apt-get update
+              sudo apt-get install -y gcc-riscv64-linux-gnu g++-riscv64-linux-gnu binutils-riscv64-linux-gnu
+            out_dir: dist-riscv64
+            globs: 'dist-riscv64/electerm-*.tar.gz dist-riscv64/electerm-*.deb'
+          - arch: ppc64le
+            runner: ubuntu-22.04
+            script: build-linux-ppc64le.sh
+            electron: '41.0.3'
+            toolchain: |
+              sudo apt-get update
+              sudo apt-get install -y gcc-powerpc64le-linux-gnu g++-powerpc64le-linux-gnu binutils-powerpc64le-linux-gnu || \
+                sudo apt-get install -y crossbuild-essential-ppc64el
+            out_dir: dist-ppc64le
+            globs: 'dist-ppc64le/electerm-*.tar.gz dist-ppc64le/electerm-*.deb'
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - name: 安装 ${{ matrix.arch }} 交叉工具链
+        run: ${{ matrix.toolchain }}
+      - name: 切换 Electron 版本并准备依赖
+        run: |
+          rm -f package-lock.json
+          node -e "const fs=require('fs');const p='package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.devDependencies.electron='${{ matrix.electron }}';fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')"
+          npm config set legacy-peer-deps true
+          npm i
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - name: 交叉构建 ${{ matrix.arch }}（脚本内部不设 GH_TOKEN，不自行发版）
+        env:
+          WORKFLOW_NAME: build-all
+        run: bash src/build/bin/${{ matrix.script }}
+      - name: 上传 ${{ matrix.arch }} 产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( ${{ matrix.globs }} )
+          echo "上传 ${#files[@]} 个文件: ${files[*]}"
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  # ---------------- 老系统兼容包（可选，依赖降级 Electron 22） ----------------
+  legacy-win7:
+    if: ${{ inputs.include_legacy }}
+    needs: create-release
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 16.x
+      - run: npm install -g node-gyp
+      - run: npm config set legacy-peer-deps true
+      - run: node src/build/bin/use-legacy-deps.js
+      - run: npm i && npm i -S @electron/rebuild@3.7.2
+      - name: 构建期补丁
+        run: |
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建 Win7 兼容包
+        env:
+          WORKFLOW_NAME: build-all
+          ROBOTJS: '1'
+        run: node src/build/bin/build-win7-tar
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( dist/electerm-*-win7.tar.gz )
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  legacy-mac10:
+    if: ${{ inputs.include_legacy }}
+    needs: create-release
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 16.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: 禁用公证（自用无 Apple 开发者证书）
+        run: node -e "const fs=require('fs');const p='electron-builder.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.mac.notarize=false;fs.writeFileSync(p,JSON.stringify(j,null,2))"
+      - run: npm config set legacy-peer-deps true
+      - run: node src/build/bin/use-legacy-deps.js
+      - run: npm i && npm i -S @electron/rebuild@3.7.2
+      - name: 构建期补丁
+        run: |
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建 macOS 10 兼容包
+        env:
+          WORKFLOW_NAME: build-all
+        run: node src/build/bin/build-mac-10
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( dist/electerm-*-mac10-x64.dmg )
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  legacy-linux-x64:
+    if: ${{ inputs.include_legacy }}
+    needs: create-release
+    runs-on: ubuntu-24.04
+    env:
+      USE_SYSTEM_FPM: true
+      LEGACY_ROBOTJS_PREBUILD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 16.x
+      - name: 安装系统打包工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot rpm ruby-full
+          sudo gem install fpm
+      - run: npm config set legacy-peer-deps true
+      - run: node src/build/bin/use-legacy-deps.js
+      - run: ROBOTJS=1 npm i && npm i -S @electron/rebuild@3.7.2
+      - name: 构建期补丁
+        run: |
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建老 glibc x64 兼容包
+        env:
+          WORKFLOW_NAME: build-all
+        run: node src/build/bin/build-linux-legacy
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( dist*/electerm-*-legacy.tar.gz dist*/electerm-*-legacy.deb dist*/electerm-*-legacy.rpm dist*/electerm-*-legacy.AppImage )
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  legacy-linux-arm:
+    if: ${{ inputs.include_legacy }}
+    needs: create-release
+    runs-on: ubuntu-24.04-arm
+    env:
+      USE_SYSTEM_FPM: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 16.x
+      - name: 安装系统打包工具与 armv7l 交叉编译器
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-dev build-essential gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
+            curl libnss3-dev libsecret-1-dev fakeroot rpm libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 \
+            xdg-utils libatspi2.0-0 libuuid1 libsecret-1-0 libappindicator3-1 ruby-full
+          sudo gem install fpm
+      - run: npm config set legacy-peer-deps true
+      - run: node src/build/bin/use-legacy-deps.js
+      - run: npm i && npm i -S @electron/rebuild@3.7.2
+      - name: 构建期补丁
+        run: |
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建老 glibc arm64/armv7l 兼容包
+        env:
+          WORKFLOW_NAME: build-all
+        run: node src/build/bin/build-linux-arm-legacy
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( dist*/electerm-*-legacy.tar.gz dist*/electerm-*-legacy.deb dist*/electerm-*-legacy.rpm dist*/electerm-*-legacy.AppImage )
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+
+  legacy-loong64:
+    if: ${{ inputs.include_legacy }}
+    needs: create-release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+      - name: 安装 loong64 交叉工具链
+        run: |
+          sudo add-apt-repository -y universe
+          sudo apt-get update
+          sudo apt-get install -y gcc-14-loongarch64-linux-gnu g++-14-loongarch64-linux-gnu binutils-loongarch64-linux-gnu || \
+            sudo apt-get install -y gcc-loongarch64-linux-gnu g++-loongarch64-linux-gnu binutils-loongarch64-linux-gnu
+          which loongarch64-linux-gnu-gcc 2>/dev/null || sudo ln -sf /usr/bin/loongarch64-linux-gnu-gcc-14 /usr/bin/loongarch64-linux-gnu-gcc || true
+          which loongarch64-linux-gnu-g++ 2>/dev/null || sudo ln -sf /usr/bin/loongarch64-linux-gnu-g++-14 /usr/bin/loongarch64-linux-gnu-g++ || true
+      - run: rm -f package-lock.json
+      - run: npm config set legacy-peer-deps true
+      - run: node src/build/bin/use-legacy-deps.js
+      - run: npm i
+      - name: 构建期补丁
+        run: |
+          node src/build/bin/patch-semver-four-part.js
+          node src/build/bin/patch-disable-publish.js
+      - name: 构建 loong64 老系统兼容包
+        env:
+          WORKFLOW_NAME: build-all
+        run: bash src/build/bin/build-linux-loong64-legacy.sh
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=( dist-loong64-legacy/electerm-*.tar.gz dist-loong64-legacy/electerm-*.deb )
+          [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
+          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
