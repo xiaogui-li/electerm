@@ -1,0 +1,119 @@
+# 一键构建 Windows NSIS 安装包与 Linux amd64/arm64 deb 包并上传至指定 Release
+#
+# @author xiaogui
+# @since 2027/01/02 03:05:00
+
+name: build-all
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '目标 Release tag（如 v7.0.6.5）'
+        required: true
+        default: 'v7.0.6.5'
+      upload:
+        description: '是否上传产物到 Release'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-all-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  win:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm config set legacy-peer-deps true
+      - run: npm i
+      - name: 四位版本号兼容补丁
+        run: node src/build/bin/patch-semver-four-part.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建 Windows NSIS 安装包
+        env:
+          WORKFLOW_NAME: build-all
+        run: node src/build/bin/build-win-nsis
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.tag }}" \
+            dist/electerm-*-win-x64-installer.exe \
+            dist/electerm-*-win-x64-installer.exe.blockmap \
+            -R "${{ github.repository }}" --clobber
+
+  linux-amd64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - run: npm config set legacy-peer-deps true
+      - run: npm i
+      - name: 四位版本号兼容补丁
+        run: node src/build/bin/patch-semver-four-part.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建 amd64 deb
+        env:
+          WORKFLOW_NAME: build-all
+        run: ./node_modules/.bin/electron-builder --linux deb --x64
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.tag }}" \
+            dist/electerm-*-linux-amd64.deb \
+            -R "${{ github.repository }}" --clobber
+
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    env:
+      USE_SYSTEM_FPM: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - name: 安装系统打包工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot rpm ruby-full
+          sudo gem install fpm
+      - run: npm config set legacy-peer-deps true
+      - run: npm i
+      - name: 四位版本号兼容补丁
+        run: node src/build/bin/patch-semver-four-part.js
+      - run: npm run b
+      - run: npm run pb
+      - name: 构建 arm64 deb
+        env:
+          WORKFLOW_NAME: build-all
+        run: ./node_modules/.bin/electron-builder --linux deb --arm64
+      - name: 上传产物到 Release
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.tag }}" \
+            dist/electerm-*-linux-arm64.deb \
+            -R "${{ github.repository }}" --clobber
