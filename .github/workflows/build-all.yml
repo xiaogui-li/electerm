@@ -48,7 +48,9 @@ jobs:
       - name: 构建 Windows NSIS 安装包
         env:
           WORKFLOW_NAME: build-all
-        run: node src/build/bin/build-win-nsis
+        run: |
+          node -e "const b=require('./src/build/bin/build-common'); b.patchNsisKeepShortcuts(); b.writeSrc('win-x64-installer.exe')"
+          ./node_modules/.bin/electron-builder --win nsis --publish never
       - name: 上传产物到 Release
         if: ${{ inputs.upload }}
         env:
@@ -75,7 +77,7 @@ jobs:
       - name: 构建 amd64 deb
         env:
           WORKFLOW_NAME: build-all
-        run: ./node_modules/.bin/electron-builder --linux deb --x64
+        run: ./node_modules/.bin/electron-builder --linux deb --x64 --publish never
       - name: 上传产物到 Release
         if: ${{ inputs.upload }}
         env:
@@ -108,7 +110,7 @@ jobs:
       - name: 构建 arm64 deb
         env:
           WORKFLOW_NAME: build-all
-        run: ./node_modules/.bin/electron-builder --linux deb --arm64
+        run: ./node_modules/.bin/electron-builder --linux deb --arm64 --publish never
       - name: 上传产物到 Release
         if: ${{ inputs.upload }}
         env:
