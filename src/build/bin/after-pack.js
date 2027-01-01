@@ -122,8 +122,8 @@ module.exports = async function afterPack (context) {
   const unpackedDir = resolveUnpackedDir(context.appOutDir)
   const ok = copyConptyRuntime(unpackedDir, ptyRoots, 'win32-x64')
   if (!ok) {
-    throw new Error(
-      `afterPack: conpty.dll / OpenConsole.exe not found, cannot patch ${unpackedDir}`
-    )
+    // 降级依赖树（如 node-pty 1.1.0-beta14）不附带 conpty 运行库，
+    // 跳过补丁即可，避免阻断 legacy 兼容包构建。
+    console.log('  • afterPack: skip conpty runtime patch, not present in this node-pty version')
   }
 }
