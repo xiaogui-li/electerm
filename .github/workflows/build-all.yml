@@ -223,7 +223,7 @@ jobs:
             runner: macos-15-intel
             globs: 'dist/electerm-*-mac-x64.dmg dist/electerm-*-mac-x64.dmg.blockmap'
           - script: build-mac-arm
-            runner: macos-15
+            runner: macos-26
             globs: 'dist/electerm-*-mac-arm64.dmg dist/electerm-*-mac-arm64.dmg.blockmap'
     runs-on: ${{ matrix.runner }}
     steps:
@@ -299,8 +299,10 @@ jobs:
       matrix:
         include:
           - script: build-linux-deb-tar
+            keep_file: '1'
             globs: 'dist*/electerm-*-linux-x64.tar.gz dist*/electerm-*-linux-amd64.deb dist*/electerm-*-linux-x86_64.AppImage'
           - script: build-linux-rpm-snap
+            keep_file: ''
             globs: 'dist*/electerm-*-linux-x86_64.rpm dist*/electerm-*-linux-amd64.snap'
     steps:
       - uses: actions/checkout@v4
@@ -323,6 +325,7 @@ jobs:
       - name: 构建 ${{ matrix.script }}
         env:
           WORKFLOW_NAME: build-all
+          KEEP_FILE: ${{ matrix.keep_file }}
         run: node src/build/bin/${{ matrix.script }}
       - name: 上传产物到 Release
         if: ${{ inputs.upload }}
@@ -401,7 +404,7 @@ jobs:
           ./node_modules/.bin/electron-builder --config.afterPack=./src/build/bin/prepare-linux-tar.js --linux tar.gz --arm64 --publish never
           node -e "require('./src/build/bin/build-common').writeSrc('linux-arm64.rpm')"
           ./node_modules/.bin/electron-builder --linux rpm --arm64 --publish never
-          node -e "const c=require('./src/build/bin/build-common');c.writeSrc('linux-arm64.AppImage');require('./src/build/bin/prepare-linux-arm').prepareArmAppImage()"
+          node -e "require('./src/build/bin/build-common').writeSrc('linux-arm64.AppImage')"
           ./node_modules/.bin/electron-builder --linux AppImage --arm64 --publish never
       - name: 上传产物到 Release
         if: ${{ inputs.upload }}
