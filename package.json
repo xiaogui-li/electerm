@@ -38,7 +38,7 @@
   "sponsorLink": "https://electerm.org/sponsor-electerm",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/electerm/electerm.git"
+    "url": "git+https://github.com/xiaogui-li/electerm.git"
   },
   "author": {
     "name": "ZHAO Xudong",
