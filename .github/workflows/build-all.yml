@@ -108,11 +108,12 @@ jobs:
         if: ${{ inputs.upload }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
-          gh release upload "${{ inputs.tag }}" \
+          bash src/build/bin/upload-release-assets.sh \
             dist/electerm-*-win-x64-installer.exe \
-            dist/electerm-*-win-x64-installer.exe.blockmap \
-            -R "${{ github.repository }}" --clobber
+            dist/electerm-*-win-x64-installer.exe.blockmap
 
   win-x64-extra:
     needs: create-release
@@ -161,7 +162,7 @@ jobs:
           files=( ${{ matrix.globs }} )
           echo "上传 ${#files[@]} 个文件: ${files[*]}"
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   # ---------------- Windows arm64 ----------------
   win-arm64:
@@ -210,7 +211,7 @@ jobs:
           files=( ${{ matrix.globs }} )
           echo "上传 ${#files[@]} 个文件: ${files[*]}"
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   # ---------------- macOS ----------------
   mac:
@@ -263,7 +264,7 @@ jobs:
           files=( ${{ matrix.globs }} )
           echo "上传 ${#files[@]} 个文件: ${files[*]}"
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   # macOS arm64 在 macos-15-intel 上交叉构建（arm64 macOS runner 常排队超时）
   mac-arm:
@@ -314,7 +315,7 @@ jobs:
           files=( dist/electerm-*-mac-arm64.dmg dist/electerm-*-mac-arm64.dmg.blockmap )
           echo "上传 ${#files[@]} 个文件: ${files[*]}"
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   # ---------------- Linux x64 ----------------
   linux-amd64:
@@ -339,10 +340,10 @@ jobs:
         if: ${{ inputs.upload }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
-          gh release upload "${{ inputs.tag }}" \
-            dist/electerm-*-linux-amd64.deb \
-            -R "${{ github.repository }}" --clobber
+          bash src/build/bin/upload-release-assets.sh dist/electerm-*-linux-amd64.deb
 
   linux-x64-extra:
     needs: create-release
@@ -393,7 +394,7 @@ jobs:
           files=( ${{ matrix.globs }} )
           echo "上传 ${#files[@]} 个文件: ${files[*]}"
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   # build-linux-rpm-snap 在打 snap 前会删除 dist 中的 rpm，rpm 单独构建
   linux-x64-rpm:
@@ -435,7 +436,7 @@ jobs:
           shopt -s nullglob
           files=( dist/electerm-*-linux-x86_64.rpm )
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   # ---------------- Linux arm64 ----------------
   linux-arm64:
@@ -467,10 +468,10 @@ jobs:
         if: ${{ inputs.upload }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
-          gh release upload "${{ inputs.tag }}" \
-            dist/electerm-*-linux-arm64.deb \
-            -R "${{ github.repository }}" --clobber
+          bash src/build/bin/upload-release-assets.sh dist/electerm-*-linux-arm64.deb
 
   linux-arm64-extra:
     needs: create-release
@@ -514,7 +515,7 @@ jobs:
           files=( dist/electerm-*-linux-arm64.tar.gz dist/electerm-*-linux-aarch64.rpm dist/electerm-*-linux-arm64.AppImage )
           echo "上传 ${#files[@]} 个文件: ${files[*]}"
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   # ---------------- Linux 国产架构交叉编译 ----------------
   linux-cross:
@@ -586,7 +587,7 @@ jobs:
           files=( ${{ matrix.globs }} )
           echo "上传 ${#files[@]} 个文件: ${files[*]}"
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   # ---------------- 老系统兼容包（可选，依赖降级 Electron 22） ----------------
   legacy-win7:
@@ -626,7 +627,7 @@ jobs:
           shopt -s nullglob
           files=( dist/electerm-*-win7.tar.gz )
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   legacy-mac10:
     if: ${{ inputs.include_legacy }}
@@ -665,7 +666,7 @@ jobs:
           shopt -s nullglob
           files=( dist/electerm-*-mac10-x64.dmg dist/electerm-*-mac10-x64.dmg.blockmap )
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   legacy-linux-x64:
     if: ${{ inputs.include_legacy }}
@@ -708,7 +709,7 @@ jobs:
           shopt -s nullglob
           files=( dist*/electerm-*-legacy.tar.gz dist*/electerm-*-legacy.deb dist*/electerm-*-legacy.rpm dist*/electerm-*-legacy.AppImage )
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   legacy-linux-arm:
     if: ${{ inputs.include_legacy }}
@@ -754,7 +755,7 @@ jobs:
           shopt -s nullglob
           files=( dist*/electerm-*-linux-armv7l.* dist*/electerm-*-legacy.tar.gz dist*/electerm-*-legacy.deb dist*/electerm-*-legacy.rpm dist*/electerm-*-legacy.AppImage )
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
 
   legacy-loong64:
     if: ${{ inputs.include_legacy }}
@@ -795,4 +796,4 @@ jobs:
           shopt -s nullglob
           files=( dist-loong64-legacy/electerm-*.tar.gz dist-loong64-legacy/electerm-*.deb )
           [ ${#files[@]} -gt 0 ] || { echo "::error::未找到构建产物" >&2; exit 1; }
-          gh release upload "$TAG" "${files[@]}" -R "$REPO" --clobber
+          bash src/build/bin/upload-release-assets.sh "${files[@]}"
