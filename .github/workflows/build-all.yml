@@ -13,10 +13,19 @@ on:
         required: true
         default: 'v7.0.6.5'
       upload:
-        description: '是否上传产物到 Release'
+        description: '是否创建/更新 Release 并上传产物'
         required: true
         type: boolean
         default: true
+      notes_file:
+        description: '发版说明 Markdown 路径（留空则读取 .github/release-notes/<tag>.md）'
+        required: false
+        default: ''
+      generate_notes:
+        description: '说明文件不存在时是否由 GitHub 自动生成 Release 说明'
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -26,7 +35,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  create-release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        if: ${{ inputs.upload }}
+      - name: 创建或更新 Release 与发版说明
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          NOTES_FILE: ${{ inputs.notes_file }}
+          GENERATE_NOTES: ${{ inputs.generate_notes }}
+          REPO: ${{ github.repository }}
+        run: |
+          notes="${NOTES_FILE}"
+          if [ -z "$notes" ]; then
+            notes=".github/release-notes/${TAG}.md"
+          fi
+          if [ -f "$notes" ]; then
+            echo "发版说明来源: $notes"
+            if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+              gh release edit "$TAG" --notes-file "$notes" -R "$REPO"
+            else
+              gh release create "$TAG" --title "$TAG" --notes-file "$notes" -R "$REPO"
+            fi
+          elif [ "$GENERATE_NOTES" = "true" ]; then
+            echo "未找到 $notes，改用 GitHub 自动生成说明"
+            if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+              echo "Release 已存在，保留原有说明"
+            else
+              gh release create "$TAG" --title "$TAG" --generate-notes -R "$REPO"
+            fi
+          else
+            echo "::error::未找到发版说明文件 $notes，请新建该文件（或勾选 generate_notes）" >&2
+            exit 1
+          fi
+
   win:
+    needs: create-release
     runs-on: windows-2022
     defaults:
       run:
@@ -62,6 +109,7 @@ jobs:
             -R "${{ github.repository }}" --clobber
 
   linux-amd64:
+    needs: create-release
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -88,6 +136,7 @@ jobs:
             -R "${{ github.repository }}" --clobber
 
   linux-arm64:
+    needs: create-release
     runs-on: ubuntu-24.04-arm
     env:
       USE_SYSTEM_FPM: true
