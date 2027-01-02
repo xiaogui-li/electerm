@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '目标 Release tag（如 v7.0.6.5）'
+        description: '目标 Release tag（如 v8.0.6.1）'
         required: true
-        default: 'v7.0.6.5'
+        default: 'v8.0.6.1'
       upload:
         description: '是否创建/更新 Release 并上传产物'
         required: true
