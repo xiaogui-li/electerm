@@ -121,13 +121,13 @@ test('only default desktop terminals preload xterm and still handle failed impor
   })
   t.after(() => hook.deregister())
   const { preloadDefaultTerminal, loadAttachAddon, loadTerminalDependencies } = await import('../../client/components/terminal/xterm-loader.ts?default-tab')
-  const store = { hasNodePty: true, _config: { initDefaultTabOnStart: true } }
+  const store = { hasNodePty: true, _config: { startWithDefaultTab: true } }
   window.et.isWebApp = true
   await preloadDefaultTerminal(store)
   window.et.isWebApp = false
   await preloadDefaultTerminal({ ...store, hasNodePty: false })
   for (const options of [
-    { initDefaultTabOnStart: false },
+    { startWithDefaultTab: false },
     { restoreSessionOnStart: true },
     { onStartSessions: 'workspace' },
     { onStartSessions: ['bookmark'] }
@@ -161,7 +161,7 @@ test('a failed speculative stylesheet load still reaches the first terminal', as
   })
   t.after(() => hook.deregister())
   const loader = await import('../../client/components/terminal/xterm-loader.ts?failed-css')
-  await loader.preloadDefaultTerminal({ hasNodePty: true, _config: { initDefaultTabOnStart: true } })
+  await loader.preloadDefaultTerminal({ hasNodePty: true, _config: { startWithDefaultTab: true } })
   await assert.rejects(loader.loadTerminalDependencies(), /stylesheet failed/)
   assert.equal(styles, 1)
   assert.equal(window.xtermAddons.Terminal, undefined)

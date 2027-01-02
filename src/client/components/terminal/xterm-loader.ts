@@ -38,8 +38,8 @@ export function loadTerminalDependencies (enableTerminalImage = false) {
 
 export function preloadDefaultTerminal (store: Pick<ClientStore, 'hasNodePty' | '_config'>) {
   if (window.et.isWebApp || !store.hasNodePty) return
-  const { initDefaultTabOnStart, restoreSessionOnStart, onStartSessions } = store._config
-  if (!initDefaultTabOnStart || restoreSessionOnStart || onStartSessions?.length) return
+  const { startWithDefaultTab, restoreSessionOnStart, onStartSessions } = store._config
+  if (!startWithDefaultTab || restoreSessionOnStart || onStartSessions?.length) return
   // Overlap chunk loading with the desktop handshake. The terminal still
   // awaits its own imports and handles failures before opening the session.
   return Promise.allSettled([loadTerminalDependencies(), loadAttachAddon()])

@@ -33,7 +33,7 @@ import type { CommandLine, StartupData } from '../types/startup'
 import type { Endpoint } from '../models/profile'
 import type { ParsedQuickConnect } from '../common/parse-quick-connect'
 
-type LaunchStore = Pick<ClientStore, 'ipcOpenTab' | 'config' | 'openAbout' | 'commandLineHelp'>
+type LaunchStore = Pick<ClientStore, 'ipcOpenTab' | 'config' | 'openAbout' | 'commandLineHelp' | 'tabs' | 'initFirstTab'>
 type ProfileData = Pick<StoreState, Exclude<typeof dbNames[number], 'bookmarkGroups'> | 'lastDataUpdateTime'> & {
   bookmarkGroups: StoredBookmarkGroup[]
   addressBookmarksLocal?: StoreState['addressBookmarksLocal']
@@ -199,11 +199,14 @@ export async function addTabFromCommandLine (store: LaunchStore, opts?: CommandL
       store.ipcOpenTab(applyCliAuth(merged))
     } else if (
       options.initFolder &&
-      store.config.initDefaultTabOnStart &&
+      store.config.startWithDefaultTab &&
       (window.et.restoreWindow === false ||
         (!store.config.restoreSessionOnStart && !store.config.onStartSessions?.length))
     ) {
       window.initFolder = options.initFolder
+      if (!store.tabs?.length) {
+        store.initFirstTab()
+      }
     }
   }
   if (options.batchOp) {
@@ -219,12 +222,15 @@ export default {
   async openInitSessions () {
     const { store } = window
     const initialTab = !window.et.isWebApp && await window.pre.runGlobalAsync('getInitialTab')
-    const { restoreSessionOnStart, onStartSessions, initDefaultTabOnStart } = store.config
+    // fork: the default tab follows startWithDefaultTab, not the upstream
+    // initDefaultTabOnStart (which older configs may still have set to true).
+    // An empty "open bookmarks on startup" selection starts on the welcome page.
+    const { restoreSessionOnStart, onStartSessions, startWithDefaultTab } = store.config
 
     if (initialTab) {
       await store.receiveTab(initialTab, 0)
     } else if (window.et.restoreWindow === false) {
-      if (initDefaultTabOnStart) store.initFirstTab()
+      if (startWithDefaultTab) store.initFirstTab()
     } else if (restoreSessionOnStart) {
       store.loadWorkspaceState(safeGetItemJSON(startupWorkspaceLsKey))
     } else if (typeof onStartSessions === 'string' && onStartSessions) {
@@ -234,7 +240,7 @@ export default {
       for (const s of arr) {
         store.onSelectBookmark(s)
       }
-      if (!arr.length && initDefaultTabOnStart) {
+      if (!arr.length && startWithDefaultTab) {
         store.initFirstTab()
       }
     }

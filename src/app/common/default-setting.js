@@ -40,8 +40,13 @@ module.exports = exports.default = {
   terminalWordSeparator: './\\()"\'-:,.;<>~!@#$%^&*|+=[]{}`~ ?',
   confirmBeforeExit: false,
   confirmBeforeCloseTab: false,
-  // fork: only open a default tab on start when the user asks for it
-  initDefaultTabOnStart: false,
+  // upstream default, kept so an upstream sync does not lose the key
+  initDefaultTabOnStart: true,
+  // fork: open a default tab on start only when the user asks for it.
+  // Upstream opens a local terminal whenever no startup bookmark is selected,
+  // so an empty "open bookmarks on startup" selection looked broken. The
+  // startup logic reads this fork switch instead of initDefaultTabOnStart.
+  startWithDefaultTab: false,
   // fork: start every new session with the session heartbeat on
   defaultKeepalive: false,
   // fork: interval of the session heartbeat (PTY newline), in milliseconds

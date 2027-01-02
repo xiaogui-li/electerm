@@ -44,8 +44,11 @@ export default {
   terminalWordSeparator: './\\()"\'-:,.;<>~!@#$%^&*|+=[]{}`~ ?',
   confirmBeforeExit: false,
   confirmBeforeCloseTab: false,
-  // fork: only open a default tab on start when the user asks for it
-  initDefaultTabOnStart: false,
+  // upstream default, kept so an upstream sync does not lose the key
+  initDefaultTabOnStart: true,
+  // fork: see src/app/common/default-setting.js - the default tab is only
+  // opened on start when the user turns this switch on
+  startWithDefaultTab: false,
   // fork: start every new session with the session heartbeat on
   defaultKeepalive: false,
   // fork: interval of the session heartbeat (PTY newline), in milliseconds

@@ -122,7 +122,7 @@ export default function commonGroups ({ config, store, save }: GroupOptions): Se
           )
         },
         {
-          key: 'initDefaultTabOnStart',
+          key: 'startWithDefaultTab',
           hidden: config.restoreSessionOnStart,
           label: `${e('startWithDefaultTab')} · ${e('startWithDefaultTabDesc')}`,
           wide: true

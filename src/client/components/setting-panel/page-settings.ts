@@ -80,7 +80,7 @@ export function pageSettings () {
   const turnOff = e('turnOff')
   const toggles = [
     ...commonSettingToggles, ...terminalSettingToggles, 'enableGlobalProxy', 'restoreSessionOnStart',
-    'initDefaultTabOnStart', 'saveTerminalLogToFile', 'addTimeStampToTermLog',
+    'startWithDefaultTab', 'saveTerminalLogToFile', 'addTimeStampToTermLog',
     'terminalBackgroundCoverMode', 'remoteMonitorBarEnabled', 'defaultKeepalive'
   ] as const
   const textFields = [

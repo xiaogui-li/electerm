@@ -5,8 +5,9 @@ const load = require('../common/load-store-actions')
 async function setup (pre = {}) {
   const tabs = []
   const store = {
-    config: { initDefaultTabOnStart: true },
-    ipcOpenTab: tab => tabs.push(tab)
+    config: { startWithDefaultTab: true },
+    ipcOpenTab: tab => tabs.push(tab),
+    initFirstTab () {}
   }
   const window = { store, pre, et: {} }
   const { default: actions, addTabFromCommandLine } = await load.loadStoreModule('load-data', window, {
