@@ -153,3 +153,4 @@ ftp-root
 .idea/
 dist8
 dist9
+/build-output*/
