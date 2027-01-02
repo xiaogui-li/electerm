@@ -12,8 +12,8 @@ const { existsSync } = require('node:fs')
 const { join, dirname } = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
 const appOptions = require('./common/app-options')
+const { isolatedAppOptions } = require('./common/isolated-app-options')
 const inheritedInstanceEnvKeys = require('../common/inherited-instance-env')
-const { userNoEncryptConfigId } = require('../../app/common/constants')
 const defaultUserName = require('../../app/common/default-user-name')
 
 const seen = []
@@ -22,6 +22,9 @@ function checkRoot () {
   const { env, args } = appOptions
   const profileFlags = args.filter(a => a.startsWith('--user-data-dir='))
   expect(profileFlags.length).toBe(1)
+  if (process.platform === 'darwin') {
+    expect(args).toEqual(expect.arrayContaining(['--use-mock-keychain', '--password-store=basic']))
+  }
   const profile = profileFlags[0].slice('--user-data-dir='.length)
   const root = dirname(profile)
 
@@ -56,14 +59,11 @@ function checkRoot () {
   }
   seen.push(root)
 
-  // usable on arrival: the SFTP helpers wait for .bashrc to know the panel is
-  // home, and without allowMultiInstance a launch forwards to whatever
-  // electerm the developer already has running instead of opening a window
+  // The SFTP helpers wait for .bashrc to know the panel is home.
   expect(existsSync(join(env.HOME, '.bashrc'))).toBe(true)
   const db = new DatabaseSync(join(env.DATA_PATH, 'users', defaultUserName, 'electerm_data.db'))
   try {
-    const row = db.prepare('SELECT data FROM data WHERE _id = ?').get(userNoEncryptConfigId)
-    expect(JSON.parse(row.data).allowMultiInstance).toBe(true)
+    expect(db.prepare('SELECT * FROM data').all()).toHaveLength(0)
   } finally {
     db.close()
   }
@@ -76,6 +76,26 @@ function checkRoot () {
 }
 
 test.describe('launch isolation', () => {
+  test('long Linux fixture paths get private temp directories that fit Chromium sockets', () => {
+    test.skip(process.platform !== 'linux')
+    const dirs = new Set()
+    for (const name of ['profile', 'app']) {
+      const root = test.info().outputPath('nested-fixture-'.repeat(5), name)
+      const { env, args } = isolatedAppOptions(root)
+      expect(env.DATA_PATH).toBe(join(root, 'data'))
+      expect(env.HOME).toBe(join(root, 'home'))
+      expect(args).toContain(`--user-data-dir=${join(root, 'profile')}`)
+      expect(dirname(env.TMPDIR)).toBe(process.env.E2E_RUN_ROOT)
+      expect(existsSync(env.TMPDIR)).toBe(true)
+      expect(env.TEMP).toBe(env.TMPDIR)
+      expect(env.TMP).toBe(env.TMPDIR)
+      const socket = join(env.TMPDIR, 'scoped_dirXXXXXX', 'SingletonSocket')
+      expect(Buffer.byteLength(socket)).toBeLessThan(108)
+      dirs.add(env.TMPDIR)
+    }
+    expect(dirs.size).toBe(2)
+  })
+
   test('the first test gets a fresh seeded root', () => {
     checkRoot()
   })

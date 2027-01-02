@@ -74,7 +74,7 @@ const SEPARATORS = /[/\\]/
 let safeJoin
 
 before(async () => {
-  const mod = await import('../../../src/client/common/safe-join.js')
+  const mod = await import('../../../src/client/common/safe-join.ts')
   safeJoin = mod.default
 })
 
@@ -173,7 +173,7 @@ describe('safeJoin', () => {
   })
 
   it('keeps the directory literal while sanitizing the incoming basename', async () => {
-    const { joinPosixEntry } = await import('../../client/common/resolve.js')
+    const { joinPosixEntry } = await import('../../client/common/resolve.ts')
     const base = '/C:\\notes'
     assert.equal(safeJoin(base, 'x.txt', joinPosixEntry), base + '/x.txt')
     assert.equal(safeJoin(base, '../x.txt', joinPosixEntry), base + '/.._x.txt')

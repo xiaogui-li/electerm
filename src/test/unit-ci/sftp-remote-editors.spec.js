@@ -14,9 +14,8 @@ const hook = registerHooks({
 })
 const main = require('../../app/lib/remote-editor-files')
 const watcher = require('../../app/lib/watch-file')
-const globalState = require('../../app/lib/glob-state')
 hook.deregister()
-const editors = import('../../client/components/sftp/remote-editors.js')
+const editors = import('../../client/components/sftp/remote-editors.ts')
 const ipc = new EventEmitter()
 const file = { path: '/etc', name: 'config.txt', mode: 0o640 }
 
@@ -74,7 +73,7 @@ async function fixture (t, launch) {
 }
 
 test('auto-open requires a desktop editor command and explicit opt-in', async t => {
-  const { getAutoOpenCustomEditorCommand: command } = await import('../../client/components/text-editor/custom-editor.js')
+  const { getAutoOpenCustomEditorCommand: command } = await import('../../client/components/text-editor/custom-editor.ts')
   const settings = { customEditorCommand: '  code --wait ' }
   global.window = { et: {}, localStorage: { getItem: key => settings[key] } }
   t.after(() => { delete global.window })
@@ -88,8 +87,31 @@ test('auto-open requires a desktop editor command and explicit opt-in', async t 
   assert.equal(command(), '')
 })
 
+test('editor changes go to the watching window and stop on navigation or close', async t => {
+  const callbacks = new Map()
+  t.mock.method(fs, 'watchFile', (path, callback) => callbacks.set(path, callback))
+  t.mock.method(fs, 'unwatchFile', path => callbacks.delete(path))
+  t.after(() => watcher.cleanWatchFile())
+  const events = []
+  const editor = name => Object.assign(new EventEmitter(), {
+    isDestroyed: () => false,
+    send: event => events.push([name, event])
+  })
+  const first = editor('first')
+  const second = editor('second')
+  watcher.watchFile('missing-a', first)
+  watcher.watchFile('missing-b', second)
+  callbacks.get('missing-a')()
+  callbacks.get('missing-b')()
+  second.emit('destroyed')
+  await until(() => events.length > 0)
+  assert.deepEqual(events, [['first', 'file-deleted']])
+  first.emit('did-navigate')
+  assert.equal(callbacks.size, 0)
+})
+
 test('failed manual Windows launches release only their own unchanged copies', { skip: process.platform !== 'win32' }, async t => {
-  const { openWatchedEditor } = await import('../../client/components/text-editor/custom-editor.js')
+  const { openWatchedEditor } = await import('../../client/components/text-editor/custom-editor.ts')
   const { openFileWithEditor } = require('../../app/lib/open-file-with-editor')
   const root = fs.mkdtempSync(join(tmpdir(), 'manual-editor-'))
   const local = join(root, 'local.txt')
@@ -99,7 +121,12 @@ test('failed manual Windows launches release only their own unchanged copies', {
     fs.rmSync(root, { recursive: true, force: true })
     delete global.window
   })
-  const actions = { ...watcher, openFileWithEditor }
+  const owner = new EventEmitter()
+  const actions = {
+    watchFile: path => watcher.watchFile(path, owner),
+    unwatchFile: path => watcher.unwatchFile(path, owner),
+    openFileWithEditor
+  }
   global.window = {
     pre: { isWin: true, runGlobalAsync: async (action, ...args) => actions[action](...args) },
     fs: { readFile: path => fs.promises.readFile(path, 'utf8'), unlink: fs.promises.unlink }
@@ -108,20 +135,22 @@ test('failed manual Windows launches release only their own unchanged copies', {
   fs.writeFileSync(local, 'original')
   await assert.rejects(openWatchedEditor(temp, 'code.cmd', '[]'), /full path.*\.exe/)
   assert.equal(fs.existsSync(temp), false)
-  assert.equal(globalState.get('watchFilePath'), '')
+  assert.equal(owner.listenerCount('destroyed'), 0)
   await assert.rejects(openWatchedEditor(local, 'custom.bat'), /full path.*\.exe/)
   assert.equal(fs.readFileSync(local, 'utf8'), 'original')
-  assert.equal(globalState.get('watchFilePath'), '')
+  assert.equal(owner.listenerCount('destroyed'), 0)
 
   fs.writeFileSync(temp, 'original')
   actions.openFileWithEditor = () => {
     fs.writeFileSync(temp, 'saved')
-    watcher.watchFile(local)
+    actions.watchFile(local)
     throw new Error('Editor exited with code 1')
   }
   await assert.rejects(openWatchedEditor(temp, 'editor.exe', 'original'), /exited/)
   assert.equal(fs.readFileSync(temp, 'utf8'), 'saved')
-  assert.equal(globalState.get('watchFilePath'), local)
+  assert.equal(owner.listenerCount('destroyed'), 1)
+  actions.unwatchFile(local)
+  assert.equal(owner.listenerCount('destroyed'), 0)
 })
 
 test('a save between the initial revision and the first poll reaches the server', async t => {
@@ -139,6 +168,27 @@ test('a save between the initial revision and the first poll reaches the server'
   assert.deepEqual(writes, [['/etc/config.txt', 'immediate save', file.mode]])
   session.close()
   assert.deepEqual(errors, [])
+})
+
+test('a pending tab move blocks new editors but keeps existing watchers alive on cancellation', async t => {
+  const { session, opened, writes, saved, errors } = await fixture(t)
+  assert.equal(session.hasEdits(), false)
+  const launching = session.open(file, 'code')
+  assert.equal(session.hasEdits(), true)
+  await launching
+  session.setMoving(true)
+  const other = { ...file, path: '/srv' }
+  await session.open(other, 'code')
+  assert.equal(opened.length, 1)
+  assert.match(errors[0].message, /finish moving/)
+  session.setMoving(false)
+  fs.writeFileSync(opened[0][0], 'saved after cancellation')
+  await until(() => saved.length)
+  assert.deepEqual(writes, [['/etc/config.txt', 'saved after cancellation', file.mode]])
+  await session.open(other, 'code')
+  assert.equal(opened.length, 2)
+  session.close()
+  assert.equal(session.hasEdits(), false)
 })
 
 test('opening and saving a UNC-like basename keep the remote directory', async t => {

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const locales = require('@electerm/electerm-locales')
 
 test('Remote combines reusable terms with existing labels and keeps limits out of translations', async t => {
-  const { passwordLabel, hostActionLabel, hostStatusLabel, characterRange } = await import('../../client/components/electerm-remote/labels.js')
+  const { passwordLabel, hostActionLabel, hostStatusLabel, characterRange } = await import('../../client/components/electerm-remote/labels.ts')
   const capitalize = text => text.charAt(0).toUpperCase() + text.slice(1)
   const use = language => {
     const { lang } = locales[language]
@@ -39,7 +39,7 @@ test('Remote combines reusable terms with existing labels and keeps limits out o
 })
 
 test('Hide IP masks Remote endpoints and addresses in titles and errors', async () => {
-  const { maskIPv4 } = await import('../../client/common/is-ip.js')
+  const { maskIPv4 } = await import('../../client/common/is-ip.ts')
   assert.equal(maskIPv4('Office_192.168.1.20_backup'), 'Office_192.168.*.*_backup')
   assert.equal(maskIPv4('PC10.0.1.2A / 172.16.2.3B'), 'PC10.0.*.*A / 172.16.*.*B')
   assert.equal(maskIPv4('1234.12.3.4 / 1.2.3.4567'), '1234.12.3.4 / 1.2.3.4567')

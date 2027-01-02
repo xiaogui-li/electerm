@@ -47,6 +47,30 @@ function setup () {
 const isAsciiRedraw = buf => Buffer.isBuffer(buf) &&
   buf.toString('latin1').startsWith('\x1b[H\x1b[2J')
 
+test('the first serial line update uses the bookmark defaults independently', async t => {
+  const { SerialPort } = require('serialport')
+  const sets = []
+  t.mock.method(SerialPort.prototype, 'open', function (cb) { cb() })
+  t.mock.method(SerialPort.prototype, 'set', function (signals, cb) {
+    sets.push({ ...signals })
+    cb()
+  })
+  for (const [options, dtr, rts] of [
+    [{}, true, true],
+    [{ initialRts: false }, true, false],
+    [{ initialDtr: false }, false, true],
+    [{ initialDtr: true, initialRts: true }, true, true],
+    [{ initialDtr: true, initialRts: false }, true, false],
+    [{ initialDtr: false, initialRts: true }, false, true],
+    [{ initialDtr: false, initialRts: false }, false, false]
+  ]) {
+    const term = new TerminalSerial({ path: 'mock', ...options })
+    t.after(() => term.kill())
+    await term.init()
+    assert.deepEqual(sets.splice(0), [{ dtr, rts, brk: false }])
+  }
+})
+
 describe('serial event', () => {
   test('encoding changes mark the receive stream before the next port read', async () => {
     const { term, ws, sent } = setup()
@@ -72,7 +96,7 @@ describe('serial event', () => {
   })
 
   test('serial options support both terminal decoding and server encoding', async () => {
-    const { serialEncodes, serialEncoding } = await import('../../client/components/bookmark-form/common/encodes.js')
+    const { serialEncodes, serialEncoding } = await import('../../client/components/bookmark-form/common/encodes.ts')
     const iconv = require('iconv-lite')
     for (const label of serialEncodes) {
       assert.ok(iconv.encodingExists(label), label)
@@ -86,6 +110,10 @@ describe('serial event', () => {
     assert.equal(serialEncoding('gb18030'), 'gb18030')
     assert.equal(serialEncoding(), 'utf-8')
     assert.equal(serialEncoding('unsupported'), 'utf-8')
+    assert.equal(serialEncoding('unsupported', null), null)
+    assert.equal(serialEncoding('utf-16le', null), null)
+    assert.equal(serialEncoding(' shift_jis ', null), 'shift-jis')
+    assert.equal(serialEncoding(12, 'gbk'), 'gbk')
   })
 
   test('serial logs decode split text and reset the decoder on a live encoding change', async t => {

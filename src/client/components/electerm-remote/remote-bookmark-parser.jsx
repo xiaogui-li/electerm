@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Form, Input, Space } from 'antd'
-import { parseRemoteBookmarkLink } from './lan.js'
+import { parseRemoteBookmarkLink } from './lan.ts'
 import message from '../common/message'
 
 const e = window.translate

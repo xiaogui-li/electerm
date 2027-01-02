@@ -10,7 +10,7 @@ const { describe, test } = require('node:test')
 const assert = require('node:assert/strict')
 
 const load = async () => import(
-  '../../client/components/shortcuts/terminal-key-combo.js'
+  '../../client/components/shortcuts/terminal-key-combo.ts'
 )
 
 const key = (init = {}) => ({
@@ -22,6 +22,35 @@ const key = (init = {}) => ({
   altKey: false,
   metaKey: false,
   ...init
+})
+
+test('shortcut helpers match the physical key, event type and platform modifier', async () => {
+  const { default: keyPressed } = await import('../../client/common/key-pressed.ts')
+  const { default: shiftPressed } = await import('../../client/common/key-shift-pressed.ts')
+  const { default: controlPressed } = await import('../../client/common/key-control-pressed.ts')
+  const { isMacJs } = await import('../../client/common/platform.ts')
+  const event = key({ key: 'V', shiftKey: true })
+  assert.equal(keyPressed(event, 'keyv', 'keydown'), true)
+  assert.equal(keyPressed(event, 'V'), false)
+  assert.equal(keyPressed(event, 'KeyV', 'keyup'), false)
+  assert.equal(keyPressed({ type: 'click' }, 'KeyV'), false)
+  assert.equal(keyPressed({ type: 'storage', key: 'v' }, 'KeyV'), false)
+  assert.equal(shiftPressed({ type: 'keydown', shiftKey: 'yes' }), false)
+  assert.equal(shiftPressed(event), true)
+  assert.equal(shiftPressed({ type: 'focus' }), false)
+  assert.equal(controlPressed(key({ metaKey: true })), isMacJs)
+  assert.equal(controlPressed(key({ ctrlKey: true })), !isMacJs)
+  assert.equal(controlPressed(key({ ctrlKey: true, metaKey: true })), false)
+})
+
+test('Shift inverts Backspace and Shift+Enter expands only supported escapes', async () => {
+  const { backspaceSequence, shiftEnterSequence } = await import('../../client/common/terminal-key-sequences.ts')
+  assert.equal(backspaceSequence('^H'), '\x08')
+  assert.equal(backspaceSequence('^H', true), '\x7f')
+  assert.equal(backspaceSequence('^?'), '\x7f')
+  assert.equal(backspaceSequence('^?', true), '\x08')
+  assert.equal(shiftEnterSequence(), '\n')
+  assert.equal(shiftEnterSequence('\\r\\n\\t\\\\n\\x41\\'), '\r\n\t\\n\\x41\\')
 })
 
 describe('getKeyCombo', () => {
@@ -105,7 +134,7 @@ describe('getKeyCombo', () => {
 describe('matchesShortcut', () => {
   test('numbered tabs use the physical number row on every platform', async () => {
     const { getKeyCombo, matchesShortcut, shortcutAlternatives } = await load()
-    const { default: shortcuts } = await import('../../client/components/shortcuts/shortcuts-defaults.js')
+    const { default: shortcuts } = await import('../../client/components/shortcuts/shortcuts-defaults.ts')
     const binding = shortcuts().find(s => s.name === 'app_switchToTab')
     assert.equal(binding.shortcut, 'alt+1-9')
     assert.equal(binding.shortcutMac, binding.shortcut)
@@ -169,7 +198,7 @@ describe('isAltBufferPasteCombo', () => {
 })
 
 test('agent shortcut names round-trip through the keyboard handler', async () => {
-  const { normalizeShortcut } = await import('../../client/components/shortcuts/get-key-char.js')
+  const { normalizeShortcut } = await import('../../client/components/shortcuts/get-key-char.ts')
   const { getKeyCombo } = await load()
   for (const [input, code] of [
     ['ctrl+arrowleft', 'ArrowLeft'], ['Ctrl+←', 'ArrowLeft'], ['ctrl+KeyZ', 'KeyZ'],
@@ -187,7 +216,8 @@ test('agent shortcut names round-trip through the keyboard handler', async () =>
 })
 
 test('native hotkey modifiers and punctuation identify the registered shortcut', async () => {
-  const { toAccelerator, fromAccelerator } = await import('../../client/components/shortcuts/native-hotkey.js')
+  const { toAccelerator, fromAccelerator } = await import('../../client/components/shortcuts/native-hotkey.ts')
+  assert.equal(toAccelerator('ctrl+'), undefined)
   assert.equal(fromAccelerator('CmdOrCtrl+2', { mac: true }), 'meta+2')
   assert.equal(fromAccelerator('CommandOrControl+2', { mac: false }), 'ctrl+2')
   assert.equal(fromAccelerator('Control+Plus'), 'ctrl+shift+=')
@@ -200,7 +230,7 @@ test('native hotkey modifiers and punctuation identify the registered shortcut',
 })
 
 test('native hotkeys and physical shortcuts agree on French AZERTY', async () => {
-  const { fromAccelerator, toAccelerator } = await import('../../client/components/shortcuts/native-hotkey.js')
+  const { fromAccelerator, toAccelerator } = await import('../../client/components/shortcuts/native-hotkey.ts')
   const layout = new Map([['KeyA', 'q'], ['KeyQ', 'a'], ['Semicolon', 'm'], ['KeyM', ','], ['Digit2', 'é']])
   assert.equal(fromAccelerator('Control+A', { layout }), 'ctrl+q')
   assert.equal(toAccelerator('ctrl+a', { layout }), 'Control+Q')
@@ -210,7 +240,7 @@ test('native hotkeys and physical shortcuts agree on French AZERTY', async () =>
 })
 
 test('native registration cannot substitute another physical key on German QWERTZ', async () => {
-  const { fromAccelerator, toAccelerator } = await import('../../client/components/shortcuts/native-hotkey.js')
+  const { fromAccelerator, toAccelerator } = await import('../../client/components/shortcuts/native-hotkey.ts')
   const layout = new Map([['Minus', 'ß'], ['Slash', '-']])
   assert.equal(toAccelerator('ctrl+shift+-', { layout }), undefined)
   assert.equal(toAccelerator('ctrl+shift+/', { layout }), 'Control+Shift+-')

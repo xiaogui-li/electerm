@@ -9,7 +9,7 @@ let describeBookmarkExportFilter
 let buildBookmarkExportPayload
 
 before(async () => {
-  const mod = await import('../../client/common/bookmark-export-filter.js')
+  const mod = await import('../../client/common/bookmark-export-filter.ts')
   getBookmarkType = mod.getBookmarkType
   getBookmarkPort = mod.getBookmarkPort
   normalizeBookmarkExportFilter = mod.normalizeBookmarkExportFilter
@@ -82,6 +82,19 @@ describe('filterBookmarksForExport', () => {
   test('without a type, the same flag matches across types', () => {
     const { ids } = filterBookmarksForExport(bookmarks, [], { hasPrivateKey: false })
     assert.deepStrictEqual(ids, ['password', 'web'])
+  })
+
+  test('filtering imported records only reads text and numeric port values', async () => {
+    const { default: parse } = await import('../../client/common/parse-bookmark-import.ts')
+    const bad = { toString: 'not callable' }
+    const { bookmarks } = parse([
+      { id: 1, title: bad, port: bad, host: 'ops.example' },
+      { id: 2, title: 'second', port: '2222', host: 'ssh.example' }
+    ])
+    assert.deepStrictEqual(filterBookmarksForExport(bookmarks, [], { keyword: 'ops', port: 22 }).ids, [1])
+    assert.deepStrictEqual(filterBookmarksForExport(bookmarks, [], { port: '2222' }).ids, [2])
+    assert.equal(normalizeBookmarkExportFilter({ port: bad }).port, null)
+    assert.equal(getBookmarkPort({ type: 'constructor' }), null)
   })
 
   test('port matches the effective port', () => {

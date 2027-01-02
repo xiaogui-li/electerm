@@ -14,7 +14,7 @@ const { dispatchCommon, verifyWs } = require('../../app/server/dispatch-center')
 const state = require('../../app/server/global-state')
 
 async function fixture (t, dispatch = dispatchCommon) {
-  const { installDesktopCommon } = await import('../../client/entry/desktop-common.js')
+  const { installDesktopCommon } = await import('../../client/entry/desktop-common.ts')
   const main = new EventEmitter()
   const backend = new EventEmitter()
   for (const [self, peer] of [[main, backend], [backend, main]]) {
@@ -192,19 +192,31 @@ test('closed common rejects outstanding requests, cancels open prompts and reope
   await assert.rejects(pending, /disconnected/i)
 })
 
-test('an existing SSH worker follows the document across common ports while RPC replies stay on their initiating port', { timeout: 15000 }, async t => {
+function startBackend (t) {
   const { fork } = require('node:child_process')
-  const { on } = require('node:events')
   const backend = fork(require.resolve('../../app/server/server.js'), {
     env: { ...process.env, desktopDocumentAuth: '1', ELECTERM_DESKTOP_SESSION_PORT: '1', electermHost: '127.0.0.1', electermPort: '0' },
     execArgv: [],
     stdio: ['ignore', 'ignore', 'inherit', 'ipc']
   })
+  t.after(() => backend.kill())
+  return backend
+}
+
+test('the desktop backend exits if main disconnects before opening a window', { timeout: 10000 }, async t => {
+  const backend = startBackend(t)
+  const [ready] = await once(backend, 'message')
+  assert.equal(ready.serverInited, true)
+  const exited = once(backend, 'exit')
+  backend.disconnect()
+  assert.deepEqual(await exited, [0, null])
+})
+
+test('an existing SSH worker follows the document across common ports while RPC replies stay on their initiating port', { timeout: 15000 }, async t => {
+  const { on } = require('node:events')
+  const backend = startBackend(t)
   const messages = on(backend, 'message')
-  t.after(() => {
-    messages.return()
-    backend.kill()
-  })
+  t.after(() => messages.return())
   const next = async () => (await messages.next()).value[0]
   const common = (id, action, data, documentId) => backend.send({ type: 'desktop-common', id, action, data, documentId })
   async function open (id, doc) {
@@ -223,7 +235,8 @@ test('an existing SSH worker follows the document across common ports while RPC 
   worker({ serverInited: true })
   assert.equal((await next()).data.data.action, 'create-terminal')
   worker({ id: 'create', data: 'shell' })
-  assert.equal((await next()).data.data.pid, 'shell')
+  const endpoint = (await next()).data.data
+  assert.equal(endpoint.pid, 'shell')
 
   // Hold an RPC response across the handoff. Another open document must
   // never receive either the session's notifications or the old RPC reply.
@@ -258,4 +271,28 @@ test('an existing SSH worker follows the document across common ports while RPC 
   await open('restored', doc)
   worker({ type: 'common', data: warning })
   assert.deepEqual(await next(), { type: 'desktop-common', id: 'restored', action: 'message', data: warning })
+
+  // Moving the tab reassigns notifications and the ability to open another
+  // shell, even while the original document and its port are still alive.
+  backend.send({ type: 'desktop-session', token: spawn.token, action: 'transfer', pid: 'shell', documentId: other })
+  worker({ type: 'common', data: warning })
+  assert.deepEqual(await next(), { type: 'desktop-common', id: 'other-window', action: 'message', data: warning })
+  const shareFrom = { pid: endpoint.pid, token: endpoint.shareToken }
+  const share = { action: 'create-terminal', id: 'duplicate', body: { type: 'ssh', uid: 'copy', shareFrom } }
+  common('restored', 'message', share)
+  assert.match((await next()).data.error.message, /Source SSH connection unavailable/)
+  common('other-window', 'message', share)
+  const request = await next()
+  assert.equal(request.token, spawn.token)
+  assert.equal(request.data.data.action, 'share-ssh-terminal')
+  const { shareToken, documentId } = request.data.data.body
+  assert.equal(documentId, other)
+  worker({ type: 'ssh-shell-added', pid: 'copy', token: shareToken, documentId })
+  worker({ id: 'duplicate', data: 'copy' })
+  assert.equal((await next()).data.data.pid, 'copy')
+  backend.send({ type: 'desktop-session', token: spawn.token, action: 'transfer', pid: 'shell', documentId: doc })
+  worker({ type: 'common', data: { ...warning, tabId: 'copy' } })
+  worker({ type: 'common', data: warning })
+  assert.equal((await next()).id, 'other-window')
+  assert.equal((await next()).id, 'restored')
 })

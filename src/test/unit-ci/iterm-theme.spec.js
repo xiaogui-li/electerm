@@ -1,3 +1,4 @@
+const resolveClientImport = require('../common/resolve-client-import')
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { registerHooks } = require('node:module')
@@ -10,32 +11,31 @@ async function setup (t, request) {
       if (name === '../common/constants') {
         return { shortCircuit: true, url: 'data:text/javascript,export const settingMap = {terminalThemes:"terminalThemes"}, settingCommonId="", settingSyncId="", settingRemoteId="", modals={}' }
       }
-      if (context.parentURL?.endsWith('/store/setting.js') && name.startsWith('.')) {
-        return { shortCircuit: true, url: 'data:text/javascript,export default () => {}%3B export const upgradeSshBookmark=null, requireTermOfUse=null' }
+      if (context.parentURL?.endsWith('/store/setting.ts') && name.startsWith('.') && !/[.][jt]s$/.test(name)) {
+        return { shortCircuit: true, url: 'data:text/javascript,export default () => {}%3B export const requireTermOfUse=null' }
       }
       if (name === '../common/download') {
         return { shortCircuit: true, url: 'data:text/javascript,export default () => {}' }
       }
-      return next(name.startsWith('.') && !name.endsWith('.js') ? name + '.js' : name, context)
+      return resolveClientImport(name, context, next)
     }
   })
-  global.window = { translate: key => key, pre: { runGlobalAsync: request } }
+  global.window = { translate: key => key, pre: { runGlobalAsync: request }, et: {} }
   t.after(() => {
     hook.deregister()
     delete global.window
   })
-  const { manage, exclude } = await import('manate')
-  const { default: extend } = await import('../../client/store/terminal-theme.js')
-  const { default: settings } = await import('../../client/store/setting.js')
+  const { manage, exclude } = await import('@electerm/manate')
+  const { default: createTerminalThemeMethods } = await import('../../client/store/terminal-theme.ts')
+  const { default: uiTheme } = await import('../../client/store/ui-theme.ts')
+  const { default: createSettingMethods } = await import('../../client/store/setting.ts')
   class Store {
     itermThemes = exclude([])
     _config = { theme: 'default' }
     getItems () { return [] }
     updateConfig (conf) { this.setConfig(conf) }
   }
-  extend(Store)
-  settings(Store)
-  window.store = manage(new Store())
+  window.store = manage(Object.assign(new Store(), createTerminalThemeMethods(), uiTheme, createSettingMethods()))
   return window.store
 }
 
@@ -47,7 +47,7 @@ test('only load the selected scheme until a consumer requests the catalog', asyn
     calls.push([id, list.length])
     return structuredClone(list)
   })
-  const { isManaged } = await import('manate')
+  const { isManaged } = await import('@electerm/manate')
   await store.loadActiveItermTheme()
   store._config.theme = 'custom'
   await store.loadActiveItermTheme()
@@ -78,6 +78,30 @@ test('a legacy host returning the whole list cannot overwrite a newer selection'
   await first
   assert.equal(store.itermThemes.length, 1)
   assert.equal(store.getActiveTheme().name, 'Two')
+  assert.deepEqual(store.getActiveTheme().tags, [])
+})
+
+test('host metadata can name an iTerm palette without a themeName line', async t => {
+  const store = await setup(t, async () => [{ text: 'main=#345', name: 'One', tags: ['dark'] }])
+  store._config.theme = 'iterm#One'
+  await store.loadActiveItermTheme()
+  assert.equal(store.getActiveTheme().name, 'One')
+  assert.deepEqual(store.getActiveTheme().tags, ['dark'])
+  assert.equal(store.getThemeConfig().background, '#345')
+})
+
+test('preview, widget and startup colors leave the saved selection intact', async t => {
+  const store = await setup(t, () => assert.fail('preview requires no catalog'))
+  store.themePreview = { id: 'online#1', name: 'Test', themeConfig: {}, uiThemeConfig: { main: '#123' } }
+  assert.equal(store.getThemeConfig().background, '#123')
+  store.widgetTheme = { themeConfig: { background: '#234' }, uiThemeConfig: { main: '#345' } }
+  window.et.startupTheme = { main: '#456', text: '#fff', 'main-dark': '#333' }
+  assert.equal(store.getBaseTheme().uiThemeConfig.main, '#123')
+  assert.equal(store.getThemeConfig().background, '#234')
+  assert.equal(store.getUiThemeConfig().main, '#456')
+  store.configLoaded = true
+  assert.equal(store.getUiThemeConfig().main, '#345')
+  assert.equal(store.getActiveTheme().id, 'default')
 })
 
 test('a late single-theme reply cannot overwrite the catalog', async t => {
@@ -111,7 +135,7 @@ test('a newer gallery selection supersedes only the theme in a pending settings 
 
 test('reset cancels pending edits to unchanged defaults without discarding the theme', async t => {
   const store = await setup(t, (_, id) => listItermThemes(id))
-  const { default: defaults } = await import('../../client/common/default-setting.js')
+  const { default: defaults } = await import('../../client/common/default-setting.ts')
   store.setConfig({ disableConnectionHistory: false, hotkey: defaults.hotkey })
   const pending = store.prepareConfigPatch({ theme: 'iterm#3024 Day', disableConnectionHistory: true, hotkey: '' })
   await store.fetchItermThemes()
@@ -119,4 +143,19 @@ test('reset cancels pending edits to unchanged defaults without discarding the t
   assert.equal(pending.isCurrent('hotkey'), false)
   assert.deepEqual(pending.commit(), { theme: 'iterm#3024 Day' })
   assert.equal(store._config.disableConnectionHistory, false)
+})
+
+test('theme repair replaces built-in palettes and fills only missing UI colors', async t => {
+  const store = await setup(t, assert.fail)
+  const existing = { id: 'custom', uiThemeConfig: { main: '#123' } }
+  const [builtin, custom, legacy] = store.fixThemes([
+    { id: 'default', uiThemeConfig: { 'terminal-background': '#123' } },
+    existing,
+    { id: 1 }
+  ])
+  assert.equal(builtin.uiThemeConfig['terminal-background'], undefined)
+  assert.deepEqual(custom.uiThemeConfig, { main: '#123' })
+  assert.deepEqual(legacy.uiThemeConfig, builtin.uiThemeConfig)
+  assert.notEqual(legacy.uiThemeConfig, builtin.uiThemeConfig)
+  assert.equal(legacy.themeConfig, undefined)
 })

@@ -755,7 +755,7 @@ describe('install-command: testability guard', () => {
 
   test('the settings page renders the control for the desktop app', () => {
     const src = fs.readFileSync(
-      path.join(ROOT, 'src/client/components/setting-panel/setting-common.jsx'),
+      path.join(ROOT, 'src/client/components/setting-panel/setting-common.tsx'),
       'utf8'
     )
     assert.match(src, /const desktop = !window\.et\.isWebApp/)
@@ -764,7 +764,7 @@ describe('install-command: testability guard', () => {
 
   test('the control takes its labels from electerm-locales', () => {
     const src = fs.readFileSync(
-      path.join(ROOT, 'src/client/components/setting-panel/install-command.jsx'),
+      path.join(ROOT, 'src/client/components/setting-panel/install-command.tsx'),
       'utf8'
     )
     for (const key of ['command', 'install', 'uninstall']) {
@@ -783,19 +783,16 @@ describe('install-command: testability guard', () => {
     }
   })
 
-  test('the control links to the wiki page for the feature', () => {
+  test('the control links to the wiki page for the feature', async () => {
     const src = fs.readFileSync(
-      path.join(ROOT, 'src/client/components/setting-panel/install-command.jsx'),
+      path.join(ROOT, 'src/client/components/setting-panel/install-command.tsx'),
       'utf8'
     )
     assert.match(src, /HelpIcon link=\{installCommandHelpLink\}/)
-    const constants = fs.readFileSync(
-      path.join(ROOT, 'src/client/common/constants.js'),
-      'utf8'
-    )
-    assert.match(
-      constants,
-      /installCommandHelpLink = 'https:\/\/github\.com\/electerm\/electerm\/wiki\/Install-electerm-command'/,
+    const { installCommandHelpLink } = await import('../../client/common/constants/links.ts')
+    assert.equal(
+      installCommandHelpLink,
+      'https://github.com/electerm/electerm/wiki/Install-electerm-command',
       'the wiki URL is a contract - a typo here ships a 404'
     )
   })

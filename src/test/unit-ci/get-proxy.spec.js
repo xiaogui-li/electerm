@@ -10,7 +10,7 @@ const assert = require('node:assert/strict')
 let getProxy
 
 before(async () => {
-  const mod = await import('../../client/common/get-proxy.js')
+  const mod = await import('../../client/common/get-proxy.ts')
   getProxy = mod.default
 })
 

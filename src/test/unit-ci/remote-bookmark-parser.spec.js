@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 
 test('parseRemoteBookmarkLink fills host, port and password from a remote quick connect link', async () => {
-  const { parseRemoteBookmarkLink } = await import('../../client/components/electerm-remote/lan.js')
+  const { parseRemoteBookmarkLink } = await import('../../client/components/electerm-remote/lan.ts')
   assert.deepEqual(
     parseRemoteBookmarkLink('electerm-remote://:HW58l2at_hxl77V2@3.2.25.226:7443'),
     { host: '3.2.25.226', port: 7443, password: 'HW58l2at_hxl77V2' }
@@ -18,7 +18,7 @@ test('parseRemoteBookmarkLink fills host, port and password from a remote quick 
 })
 
 test('parseRemoteBookmarkLink rejects invalid or non-remote links', async () => {
-  const { parseRemoteBookmarkLink } = await import('../../client/components/electerm-remote/lan.js')
+  const { parseRemoteBookmarkLink } = await import('../../client/components/electerm-remote/lan.ts')
   for (const value of [
     '', '   ', null, undefined,
     'electerm-remote://:secret@999.1.1.1:7443',

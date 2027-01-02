@@ -58,15 +58,23 @@ test('savePreferences persists quality settings', async t => {
   t.mock.method(Module, '_load', function (name, ...args) {
     if (name === 'electron') return { powerMonitor: { getSystemIdleState: () => 'active' } }
     if (name === './key-bind') return { setRemoteFocus () {} }
-    if (name === './last-state') return { set: (key, value) => { saved = { key, value } } }
+    if (name === './last-state') return { read: async () => ({}), set: (key, value) => { saved = { key, value } } }
     return load.call(this, name, ...args)
   })
   const { dispatch } = require('../../app/lib/remote-desktop')
-  await dispatch({}, 'doc', 'savePreferences', null, {
+  await dispatch({ owner: () => ({}), authorizedOwners: () => [] }, 'doc', 'savePreferences', null, {
     host: '3.2.25.226', port: 7443, autoStart: true, resolution: '720p', frameRate: 60
   })
   assert.deepEqual(saved, {
     key: 'remoteHost',
-    value: { host: '3.2.25.226', port: 7443, autoStart: true, resolution: '720p', frameRate: 60 }
+    value: {
+      network: 'lan',
+      customServer: '',
+      host: '3.2.25.226',
+      port: 7443,
+      autoStart: true,
+      resolution: '720p',
+      frameRate: 60
+    }
   })
 })

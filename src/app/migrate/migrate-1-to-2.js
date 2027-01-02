@@ -16,6 +16,7 @@ const tables = [
   'bookmarks',
   'bookmarkGroups',
   'addressBookmarks',
+  'addressBookmarksLocal',
   'terminalThemes',
   'lastStates',
   'data',
@@ -74,11 +75,12 @@ async function migrate () {
   // Migrate data from each table
   for (const table of tables) {
     const nedbPath = reso(table)
+    // NeDB can still be opening this table after the version read. A queued
+    // find waits for it to create the file or recover an interrupted rename.
+    const nedbData = await nedbDbAction(table, 'find', {})
 
     if (existsSync(nedbPath)) {
       log.info(`Migrating table: ${table}`)
-
-      const nedbData = await nedbDbAction(table, 'find', {})
 
       if (nedbData && nedbData.length > 0) {
         log.info(`Found ${nedbData.length} records in ${table}`)

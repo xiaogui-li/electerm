@@ -58,17 +58,40 @@ const htmlContent = pug.render(pugContent, {
 })
 
 // Rolldown executes shared chunks before basic.js, but window.pre is defined in
-// src/client/common/pre.js which basic.js imports. Several modules read window.pre
-// at module top level (fetch-from-server.js ipcOnEvent, fs.js fsFunctions,
-// transfer.js transferKeys, ...), so they crash with
-// "Cannot read properties of undefined" before pre.js ever runs. Inline the
-// pre initialization as a synchronous script in the head, guarded so it is a
-// no-op when the preload api is absent (e.g. plain web builds).
-const preSource = fs.readFileSync(
-  resolve(__dirname, '../../../src/client/common/pre.js'),
-  'utf-8'
-)
-const preInit = `if (window.api && !window.pre) {\n${preSource}\n}`
+// src/client/common/pre.ts which basic.js imports. Several modules read window.pre
+// at module top level (fetch-from-server, fs, transfer, ...), so they crash with
+// "Cannot read properties of undefined" before pre.ts ever runs. Inline the
+// runtime half of pre.ts as a synchronous script in the head, guarded so it is
+// a no-op when the preload api is absent (e.g. plain web builds).
+// Keep this in sync with src/client/common/pre.ts whenever its runtime changes.
+const preInit = `if (window.api && !window.pre) {
+  const { runSync, ipcOnEvent, ipcOffEvent, runGlobalAsync, getZoomFactor, setZoomFactor } = window.api
+  const props = runSync('getConstants')
+  props.versions = JSON.parse(props.versions)
+  window.pre = {
+    requireAuth: runSync('shouldAuth'),
+    readClipboard: () => runSync('readClipboard'),
+    writeClipboard: str => runSync('writeClipboard', str),
+    resolve: (...args) => runSync('resolve', ...args),
+    join: (...args) => runSync('join', ...args),
+    basename: (...args) => runSync('basename', ...args),
+    showItemInFolder: href => runSync('showItemInFolder', href),
+    ...props,
+    ipcOnEvent,
+    ipcOffEvent,
+    getZoomFactor,
+    setZoomFactor,
+    openExternal: url => runSync('openExternal', url),
+    osInfo: () => runSync('osInfo'),
+    runGlobalAsync,
+    runSync
+  }
+  const path = { resolve: window.pre.resolve, join: window.pre.join, basename: window.pre.basename }
+  window.reqs = { path }
+  function require (name) { return window.reqs[name] }
+  require.resolve = name => name
+  window.require = require
+}`
 
 // window.translate is cached at module top level in 18+ chunks (var yW =
 // window.translate), all of which execute before basic.js defines it. That

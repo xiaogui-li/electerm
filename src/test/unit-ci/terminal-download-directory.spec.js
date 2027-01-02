@@ -8,18 +8,15 @@ const path = require('node:path')
 const { fsExport } = require('../../app/lib/fs')
 
 const clients = {}
-let picker
 before(async () => {
   global.window = {
     pre: { isWin: process.platform === 'win32', resolve: path.resolve },
-    api: { openDialog: options => picker(options) },
     translate: key => key,
     localStorage: { getItem: () => '', setItem: () => {} }
   }
-  // Skip the renderer's image imports and upload-only file helpers.
+  // Skip upload-only file helpers.
   const stubs = {
-    '../../common/constants.js': 'export const transferTypeMap = {}',
-    '../sftp/file-read.js': 'export const getLocalFileInfo = () => {}'
+    '../sftp/file-read.ts': 'export const getLocalFileInfo = () => {}'
   }
   const hook = registerHooks({
     resolve (name, context, next) {
@@ -28,17 +25,45 @@ before(async () => {
     }
   })
   try {
-    clients.sz = (await import('../../client/components/terminal/zmodem-client.js')).ZmodemClient
-    clients.tsz = (await import('../../client/components/terminal/trzsz-client.js')).TrzszClient
+    clients.sz = (await import('../../client/components/terminal/zmodem-client.ts')).ZmodemClient
+    clients.xmodem = (await import('../../client/components/terminal/xmodem-client.ts')).XmodemClient
+    clients.tsz = (await import('../../client/components/terminal/trzsz-client.ts')).TrzszClient
   } finally {
     hook.deregister()
   }
 })
 
+for (const [key, action] of [['sz', 'zmodem-event'], ['tsz', 'trzsz-event'], ['xmodem', 'xmodem-event']]) {
+  test(key + ' routes only its own progress and completes before the next throttled update', t => {
+    const output = []
+    const socket = new EventTarget()
+    const client = new clients[key]({ term: { cols: 80, write: data => output.push(data), focus () {} } })
+    client.init(socket)
+    t.after(() => {
+      client.writeProgress.cancel()
+      client.destroy()
+    })
+    client.isActive = true
+    const receive = msg => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ action, ...msg }) }))
+    const name = 'demo.txt'
+    const size = key === 'xmodem' ? null : 16
+    receive({ action: 'other', event: 'file-start', name, size })
+    assert.equal(client.currentTransfer, null)
+    receive({ event: 'file-start', name, size })
+    receive({ event: 'progress', name, size, transferred: 12, speed: 5, type: 'download' })
+    assert.equal(client.currentTransfer.transferred, 12)
+    receive({ event: 'file-complete', name, path: '/saved/demo.txt' })
+    assert.equal(client.currentTransfer, null)
+    assert.match(output.join(''), /100%.*\[DONE\]/)
+    receive({ event: 'session-end' })
+    assert.equal(client.isActive, false)
+  })
+}
+
 function setup (t, Client, directory, tab = {}) {
   window.store = { config: { terminalDownloadDirectory: directory } }
   window.fs = { ...fsExport }
-  picker = t.mock.fn(async () => ['manual'])
+  window.api = { openDialog: t.mock.fn(async () => ['manual']) }
   const client = new Client({ props: { tab } })
   const sent = []
   client.sendToServer = msg => sent.push(msg)
@@ -54,7 +79,7 @@ for (const command of ['sz', 'tsz']) {
       client.onSessionEnd()
       await client.onReceiveStart()
       assert.deepEqual(sent, Array(2).fill({ event: 'set-save-path', path: tmpdir() }))
-      assert.equal(picker.mock.callCount(), 0)
+      assert.equal(window.api.openDialog.mock.callCount(), 0)
     })
 
     test('an open bookmark follows global changes and cannot override them', async t => {
@@ -67,7 +92,7 @@ for (const command of ['sz', 'tsz']) {
         client.onSessionEnd()
       }
       assert.deepEqual(sent.map(msg => msg.path), ['manual', tmpdir(), 'manual'])
-      assert.equal(picker.mock.callCount(), 2)
+      assert.equal(window.api.openDialog.mock.callCount(), 2)
     })
 
     for (const [reason, directory, change] of [
@@ -84,7 +109,7 @@ for (const command of ['sz', 'tsz']) {
         change?.()
         await client.onReceiveStart()
         assert.deepEqual(sent, [{ event: 'set-save-path', path: 'manual' }])
-        assert.equal(picker.mock.callCount(), 1)
+        assert.equal(window.api.openDialog.mock.callCount(), 1)
       })
     }
 
@@ -93,7 +118,16 @@ for (const command of ['sz', 'tsz']) {
       client.setMcpSelection({ saveFolder: 'approved' })
       await client.onReceiveStart()
       assert.deepEqual(sent, [{ event: 'set-save-path', path: 'approved' }])
-      assert.equal(picker.mock.callCount(), 0)
+      assert.equal(window.api.openDialog.mock.callCount(), 0)
+    })
+
+    test('an explicit MCP download forwards the approved file names', async t => {
+      const { client, sent } = setup(t, clients[command], tmpdir())
+      client.setMcpSelection({ saveFolder: 'approved', allowedNames: ['report.txt'] })
+      client.handleServerEvent({ event: 'receive-start', receiveId: 'current' })
+      await t.waitFor(() => assert.equal(sent.length, 1))
+      assert.deepEqual(sent, [{ event: 'set-save-path', receiveId: 'current', path: 'approved', allowedNames: ['report.txt'] }])
+      assert.equal(window.api.openDialog.mock.callCount(), 0)
     })
 
     for (const [result, directory] of [['success', tmpdir()], ['failure', __filename]]) {
@@ -105,13 +139,13 @@ for (const command of ['sz', 'tsz']) {
         await client.onReceiveStart()
         await pending
         assert.deepEqual(sent, [{ event: 'cancel' }, { event: 'set-save-path', path: 'approved' }])
-        assert.equal(picker.mock.callCount(), 0)
+        assert.equal(window.api.openDialog.mock.callCount(), 0)
       })
     }
 
     test('cancelling the fallback picker ends the receive session', async t => {
       const { client, sent } = setup(t, clients[command], __filename)
-      picker = async () => undefined
+      window.api.openDialog = async () => undefined
       await client.onReceiveStart()
       assert.deepEqual(sent, [{ event: 'cancel' }])
       assert.equal(client.isActive, false)
@@ -129,12 +163,12 @@ test('Windows accepts a UNC download folder entered with forward slashes', { ski
   await client.onReceiveStart()
   assert.deepEqual(sent, [{ event: 'set-save-path', path: directory }])
   assert.equal(path.dirname(window.fs.openCustom.mock.calls[0].arguments[0]), directory)
-  assert.equal(picker.mock.callCount(), 0)
+  assert.equal(window.api.openDialog.mock.callCount(), 0)
 })
 
 test('trz still prompts for the upload source with a saved download folder', async t => {
   const { client, sent } = setup(t, clients.tsz, tmpdir())
   await client.onSendStart()
-  assert.ok(picker.mock.calls[0].arguments[0].properties.includes('openFile'))
+  assert.ok(window.api.openDialog.mock.calls[0].arguments[0].properties.includes('openFile'))
   assert.deepEqual(sent, [{ event: 'send-files', files: [{ filePath: 'manual', path: 'manual' }] }])
 })

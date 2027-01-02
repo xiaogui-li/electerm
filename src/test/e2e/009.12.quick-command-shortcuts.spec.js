@@ -501,6 +501,9 @@ test('wheel shortcuts respect a remote surface that handles scrolling', async ()
   try {
     const page = await app.firstWindow()
     await activeTerminal(page)
+    // Ctrl+wheel without a physical key press is a Chromium trackpad pinch.
+    const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
+    await page.keyboard.down(modifier)
     const events = await page.evaluate(mac => {
       const seen = []
       const canvas = document.createElement('canvas')
@@ -516,6 +519,7 @@ test('wheel shortcuts respect a remote surface that handles scrolling', async ()
       }))
       return seen
     }, process.platform === 'darwin')
+    await page.keyboard.up(modifier)
     expect(events).toEqual(['remote scroll'])
   } finally {
     await app.close()
@@ -563,6 +567,36 @@ test('uses the shipped Chinese labels for shortcut settings and the touch shortc
     await expect(editor.getByText('Ctrl / Alt / Shift / Meta （可选）', { exact: true })).toBeVisible()
     await expect(editor.getByText('Ctrl / Alt / Shift / Meta / 按键 （可选）', { exact: true })).toBeVisible()
     await expect(editor.getByRole('button', { name: '+ 键盘快捷键', exact: true })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('the footer can disable a trigger for just the current session', async () => {
+  const app = await electron.launch(isolatedAppOptions(test.info().outputPath('profile')))
+  try {
+    const page = await app.firstWindow()
+    await activeTerminal(page)
+    await page.evaluate(() => {
+      window.store.setTriggers([{
+        name: 'Local test rule',
+        id: 'test-rule',
+        enabled: true,
+        match: { value: 'never-match-this-test-rule' },
+        action: { type: 'notify', value: 'Rule' }
+      }])
+    })
+    await page.locator('.terminal-trigger-icon').click()
+    const modal = page.getByRole('dialog').filter({ hasText: 'Local test rule' })
+    await modal.getByRole('tab', { name: /This session/ }).click()
+    const toggle = modal.getByRole('tabpanel').getByRole('switch').first()
+    await expect(toggle).toBeChecked()
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+    expect(await page.evaluate(() => {
+      const { store } = window
+      return [store.triggers[0].enabled, store.currentTab.triggerOverrides['test-rule']]
+    })).toEqual([true, false])
   } finally {
     await app.close()
   }

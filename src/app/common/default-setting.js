@@ -18,7 +18,6 @@ module.exports = exports.default = {
   execMacArgs: [],
   execLinuxArgs: [],
   enableGlobalProxy: false,
-  proxyMode: 'none',
   disableConnectionHistory: false,
   disableTransferHistory: false,
   terminalBackgroundImagePath: '',
@@ -40,23 +39,14 @@ module.exports = exports.default = {
   defaultEditor: '',
   terminalWordSeparator: './\\()"\'-:,.;<>~!@#$%^&*|+=[]{}`~ ?',
   confirmBeforeExit: false,
-  // upstream default, kept so an upstream sync does not lose the key
-  initDefaultTabOnStart: true,
-  // fork: open a default tab on start only when the user asks for it.
-  // The upstream switch above defaults to true, which opened a local
-  // terminal on every start and made an empty "open bookmarks on startup"
-  // selection look broken - the window came up with a terminal instead of
-  // the blank welcome page.
-  startWithDefaultTab: false,
-  // fork: start every new session with the session heartbeat (the heart icon
-  // in the session toolbar) already on. The upstream code has no such switch
-  // - the heartbeat is runtime state that every new tab starts without, so
-  // the user has to click the icon once per tab.
+  confirmBeforeCloseTab: false,
+  // fork: only open a default tab on start when the user asks for it
+  initDefaultTabOnStart: false,
+  // fork: start every new session with the session heartbeat on
   defaultKeepalive: false,
-  // fork: interval of the session heartbeat (the '\n' written to the pty
-  // to reset bash's TMOUT), in milliseconds. Kept separate from the upstream
-  // transport-level keepaliveInterval above.
+  // fork: interval of the session heartbeat (PTY newline), in milliseconds
   sessionKeepaliveInterval: 60000,
+  proxyMode: 'none',
   screenReaderMode: false,
   autoRefreshWhenSwitchToSftp: false,
   addTimeStampToTermLog: false,
@@ -99,7 +89,6 @@ module.exports = exports.default = {
   restoreTerminalSessionOnReload: false,
   startDirectoryLocal: '',
   terminalDownloadDirectory: '',
-  allowMultiInstance: false,
   disableDeveloperTool: false,
   dragDropBehavior: 'ask',
   switchTabOnHover: false,

@@ -42,7 +42,7 @@ function fixture (t) {
   const documents = createDesktopDocuments(main)
   const owner = electronWindow()
   t.after(() => documents.close())
-  const { attach, release } = createDesktopSessionHost(main, { tokenElecterm: 'desktop', unset: undefined }, {
+  const host = createDesktopSessionHost(main, { tokenElecterm: 'desktop', unset: undefined }, {
     app, utilityProcess, MessageChannelMain, documents
   })
   const spawnForDocument = createDesktopSessionProxy(backend)
@@ -54,7 +54,7 @@ function fixture (t) {
     }
   }
   t.after(disconnect)
-  return { attach, release, spawn, spawnForDocument, documents, owner, workers, backend, app, disconnect, utilityProcess }
+  return { ...host, spawn, spawnForDocument, documents, owner, workers, backend, app, disconnect, utilityProcess }
 }
 
 function electronWindow () {
@@ -64,6 +64,40 @@ function electronWindow () {
   sender.mainFrame = senderFrame
   return { sender, senderFrame, replies }
 }
+
+test('macOS desktop worker waits for the local PTY exit callback on shutdown', () => {
+  const { spawnSync } = require('node:child_process')
+  const { join } = require('node:path')
+  const child = spawnSync(process.execPath, ['-e', `
+    const { EventEmitter } = require('node:events')
+    const port = process.parentPort = new EventEmitter()
+    const term = Object.assign(new EventEmitter(), { isLocal: true, pid: 'tab', initOptions: {} })
+    term.kill = () => {
+      require('./global-state').removeSession(term.pid)
+      setImmediate(() => {
+        console.log('PTY exited')
+        term.emit('exit', 0)
+      })
+    }
+    require('./session-api').createTerm = async () => {
+      require('./global-state').setSession(term.pid, term)
+      return term.pid
+    }
+    port.postMessage = message => {
+      if (message.data === term.pid) port.emit('message', { data: { type: 'stop-session' } })
+    }
+    require('./session-server')
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    port.emit('message', { data: { type: 'common', data: { action: 'create-terminal', body: {} } } })
+  `], {
+    cwd: join(__dirname, '../../app/server'),
+    env: { ...process.env, NODE_ENV: 'development', type: 'local' },
+    encoding: 'utf8',
+    timeout: 10000
+  })
+  assert.equal(child.status, 0, child.stderr)
+  assert.match(child.stdout, /PTY exited/)
+})
 
 test('backend control messages, including an SSH prompt and reply, go only to the right worker', async t => {
   const { spawn, workers } = fixture(t)
@@ -112,12 +146,122 @@ test('a capability belongs to the creating document and supports replacement por
   assert.deepEqual(await exited, [0])
 })
 
+test('only authorized documents can transfer a live terminal attachment', async t => {
+  const { spawn, workers, attach, release, transfer, terminalOwner, owner, documents } = fixture(t)
+  const other = electronWindow()
+  const from = documents.current(owner.sender)
+  const to = documents.current(other.sender)
+  const proxy = spawn('one', 'local')
+  const graphics = spawn('desktop', 'vnc')
+  const files = spawn('files', 'ssh')
+  const request = { pid: 'one', attachToken: proxy.attachToken, requestId: 'req', channel: { route: 'terminals', id: 'one' } }
+  await setImmediate()
+  attach(owner, request)
+  documents.authorize(to)
+  assert.equal(terminalOwner('one'), undefined)
+  assert.equal(transfer(from, to, request), false)
+  documents.authorize(from)
+  assert.equal(terminalOwner('one'), owner.sender)
+  assert.equal(terminalOwner('desktop'), undefined)
+  assert.equal(transfer(from, 'missing', request), false)
+  assert.equal(transfer(from, from, request), false)
+  assert.equal(transfer(to, from, request), false)
+  assert.equal(transfer(from, to, { ...request, pid: 'forged' }), false)
+  assert.equal(transfer(from, to, { ...request, attachToken: 'unknown' }), false)
+  assert.equal(transfer(from, to, { ...request, ftpId: 'files' }), false)
+  assert.equal(transfer(from, to, { pid: 'desktop', attachToken: graphics.attachToken }), false)
+  assert.throws(() => attach(other, request), /unavailable/)
+  assert.equal(transfer(from, to, request), true)
+  assert.equal(terminalOwner('one'), other.sender)
+  assert.equal(transfer(from, to, request), false)
+  assert.throws(() => attach(owner, request), /unavailable/)
+  assert.throws(() => release(owner, request), /unavailable/)
+  // SFTP-only SSH sessions can still be waiting for the first file channel.
+  assert.equal(transfer(from, to, { pid: 'files', attachToken: files.attachToken }), true)
+  owner.sender.emit('destroyed')
+  await setImmediate()
+  assert.deepEqual(workers.map(w => !!w.killed), [false, true, false])
+  assert.equal(proxy.sessionOwners.get('one'), to)
+  attach(other, request)
+  attach(other, { pid: 'files', attachToken: files.attachToken, requestId: 'file', channel: { route: 'sftp', id: 'files' } })
+  release(other, request)
+  const third = documents.current(electronWindow().sender)
+  documents.authorize(third)
+  assert.equal(transfer(to, third, request), false)
+  assert.equal(terminalOwner('one'), undefined)
+  assert.ok(workers[0].killed)
+})
+
+test('an FTP move hands the same worker to the authorized destination before the source closes', async t => {
+  const { spawn, workers, attach, release, transfer, terminalOwner, owner, documents } = fixture(t)
+  const other = electronWindow()
+  const from = documents.current(owner.sender)
+  const to = documents.current(other.sender)
+  const proxy = spawn('ftp-tab', 'ftp')
+  const endpoint = { pid: 'ftp-tab', attachToken: proxy.attachToken, ftpId: 'files' }
+  const request = { ...endpoint, requestId: 'open', channel: { route: 'sftp', id: 'files' } }
+  await setImmediate()
+  const [worker] = workers
+  attach(owner, request)
+  documents.authorize(from)
+  assert.equal(transfer(from, to, endpoint), false)
+  documents.authorize(to)
+  assert.equal(terminalOwner(endpoint.pid), undefined)
+  assert.throws(() => attach(other, request), /unavailable/)
+  assert.equal(transfer(from, to, endpoint), true)
+  assert.equal(transfer(from, to, endpoint), false)
+  assert.equal(transfer(to, from, endpoint), false)
+  assert.throws(() => attach(owner, request), /unavailable/)
+  assert.throws(() => release(owner, endpoint), /unavailable/)
+  owner.sender.emit('destroyed')
+  await setImmediate()
+  assert.equal(proxy.sessionOwners.get(endpoint.pid), to)
+  assert.equal(terminalOwner(endpoint.pid), undefined)
+  attach(other, request)
+  assert.deepEqual(worker.messages.map(({ msg }) => msg.type), ['attach-session-port', 'detach-ftp', 'attach-session-port'])
+  assert.ok(!worker.killed)
+  release(other, endpoint)
+  assert.equal(worker.messages.at(-1).msg.type, 'stop-session')
+  const third = documents.current(electronWindow().sender)
+  documents.authorize(third)
+  assert.equal(transfer(to, third, endpoint), false)
+})
+
+test('an FTP move rejects unattached or replaced file clients and retains ownership if detach fails', async t => {
+  const { spawn, workers, attach, transfer, owner, documents } = fixture(t)
+  const other = electronWindow()
+  const from = documents.current(owner.sender)
+  const to = documents.current(other.sender)
+  documents.authorize(from)
+  documents.authorize(to)
+  const proxy = spawn('ftp-tab', 'ftp')
+  const endpoint = { pid: 'ftp-tab', attachToken: proxy.attachToken }
+  const request = { ...endpoint, requestId: 'open', channel: { route: 'sftp', id: 'files' } }
+  const initial = { ...endpoint, ftpId: 'files' }
+  await setImmediate()
+  const [worker] = workers
+  assert.equal(transfer(from, to, initial), false)
+  attach(owner, request)
+  assert.equal(transfer(from, to, endpoint), false)
+  attach(owner, { ...request, channel: { route: 'sftp', id: 'replacement' } })
+  assert.equal(transfer(from, to, initial), false)
+  assert.equal(worker.messages.length, 2)
+  const current = { ...endpoint, ftpId: 'replacement' }
+  const fail = t.mock.method(worker, 'postMessage', () => { throw new Error('Port closed') })
+  assert.equal(transfer(from, to, current), false)
+  fail.mock.restore()
+  await setImmediate()
+  assert.equal(proxy.sessionOwners.get(endpoint.pid), from)
+  assert.throws(() => attach(other, request), /unavailable/)
+  assert.equal(transfer(from, to, current), true)
+})
+
 test('SSH tabs share a worker with separate document-owned attachment tokens', async t => {
-  const { spawn, workers, attach, release, owner } = fixture(t)
+  const { spawn, workers, attach, release, owner, documents } = fixture(t)
   const original = spawn('first', 'ssh')
   await setImmediate()
   const [worker] = workers
-  worker.emit('message', { type: 'ssh-shell-added', pid: 'next', token: 'second-token' })
+  worker.emit('message', { type: 'ssh-shell-added', pid: 'next', token: 'second-token', documentId: documents.current(owner.sender) })
   const request = { pid: 'next', attachToken: 'second-token', requestId: 'req', channel: { route: 'terminals', id: 'next' } }
   assert.throws(() => attach(owner, { ...request, attachToken: original.attachToken }), /unavailable/)
   assert.throws(() => attach(electronWindow(), request), /unavailable/)
@@ -128,6 +272,45 @@ test('SSH tabs share a worker with separate document-owned attachment tokens', a
   assert.equal(worker.messages.at(-1).msg.pid, 'next')
   worker.emit('message', { type: 'ssh-shell-closed', pid: 'next' })
   assert.throws(() => attach(owner, request), /unavailable/)
+})
+
+test('revoking a document releases only its own shared SSH shells after a move', async t => {
+  const { spawn, workers, attach, transfer, owner, documents } = fixture(t)
+  const other = electronWindow()
+  const from = documents.current(owner.sender)
+  const to = documents.current(other.sender)
+  documents.authorize(from)
+  documents.authorize(to)
+  const proxy = spawn('first', 'ssh')
+  await setImmediate()
+  const [worker] = workers
+  const shell = (pid, documentId) => {
+    const attachToken = pid + '-token'
+    worker.emit('message', { type: 'ssh-shell-added', pid, token: attachToken, documentId })
+    return { pid, attachToken, requestId: pid, channel: { route: 'terminals', id: pid } }
+  }
+  const second = shell('second', from)
+  const third = shell('third', from)
+  attach(owner, second)
+  assert.equal(transfer(from, to, second), true)
+  const fourth = shell('fourth', to)
+  assert.throws(() => attach(other, third), /unavailable/)
+  owner.sender.emit('did-navigate')
+  await setImmediate()
+  assert.deepEqual(worker.messages.slice(1).map(({ msg }) => msg), [
+    { type: 'release-ssh-shell', pid: 'first' },
+    { type: 'release-ssh-shell', pid: 'third' }
+  ])
+  assert.ok(!worker.killed)
+  assert.equal(proxy.sessionOwners.get('second'), to)
+  assert.equal(proxy.sessionOwners.get('fourth'), to)
+  attach(other, second)
+  attach(other, fourth)
+  const late = shell('late', from)
+  assert.equal(worker.messages.at(-1).msg.type, 'release-ssh-shell')
+  assert.throws(() => attach(other, late), /unavailable/)
+  other.sender.emit('destroyed')
+  assert.ok(worker.killed)
 })
 
 test('document replacement releases attached and pending workers and rejects stale spawn requests', async t => {

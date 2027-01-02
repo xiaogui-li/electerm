@@ -6,6 +6,7 @@ const { commonExtends } = require('./session-common')
 const globalState = require('./global-state')
 const { SshTunnelManager } = require('./ssh-tunnel-manager')
 const { createSessionChannels } = require('./session-ssh/session-channels')
+const { sshRoute } = require('./file-route')
 const { connectFirst } = require('./session-ssh/connect')
 const { connectHops, firstHopOptions } = require('./session-ssh/hops')
 const { InteractivePrompts } = require('./session-ssh/prompts')
@@ -31,6 +32,7 @@ class TerminalSsh extends TerminalBase {
         this.kill()
         return
       }
+      this.sshRoute = sshRoute(this)
       if (initOptions.enableSsh !== false) {
         await this.startTunnels()
         await this.openShell()
@@ -44,6 +46,8 @@ class TerminalSsh extends TerminalBase {
       return this
     } catch (err) {
       this.kill()
+      // Keep peer-supplied names out of the authentication retry decisions.
+      if (err?.serverAlgorithms) err.message += `. Server offered: ${err.serverAlgorithms}`
       throw err
     }
   }
@@ -57,6 +61,7 @@ class TerminalSsh extends TerminalBase {
     tab.sharedTransport = this.sharedTransport
     tab.sharedTransport.tabs.add(tab)
     tab.conn = this.conn
+    tab.sshRoute = this.sshRoute
     tab.x11Cookie = this.x11Cookie
     tab.tunnelManager = this.tunnelManager
     try {
@@ -229,6 +234,7 @@ exports.test = async (options, ws) => {
     await new TerminalSsh(options, ws, true).init()
     return true
   } catch (err) {
+    if (err?.code === 'ERR_SSH_ALGORITHMS') throw err
     log.error('test ssh error', err)
     return false
   }

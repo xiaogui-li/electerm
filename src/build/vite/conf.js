@@ -6,9 +6,9 @@ import def from './def.js'
 
 function buildInput () {
   return {
-    electerm: resolve(cwd, '../../../src/client/entry/electerm.jsx'),
-    basic: resolve(cwd, '../../../src/client/entry/basic.js'),
-    worker: resolve(cwd, '../../../src/client/entry/worker.js')
+    electerm: resolve(cwd, '../../../src/client/entry/electerm.tsx'),
+    basic: resolve(cwd, '../../../src/client/entry/basic.ts'),
+    worker: resolve(cwd, '../../../src/client/entry/worker.ts')
   }
 }
 
@@ -71,6 +71,14 @@ export default defineConfig({
           minSize: 150000,
           groups: [
             {
+              // basic.js installs window.pre before UI dependencies execute.
+              // Its table names must not drag in the shared React chunk.
+              name: 'db-names',
+              test: /client[\\/]common[\\/]db-names\.[jt]s$/,
+              minSize: 0,
+              priority: 21
+            },
+            {
               name: 'react-core',
               test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
               priority: 20
@@ -84,7 +92,7 @@ export default defineConfig({
             },
             {
               name: 'vendor-utils',
-              test: /node_modules[\\/](lodash-es|manate|classnames|json-deep-copy|fast-deep-equal|filesize|dayjs|nanoid|uid|is-plain-object|copy-to-clipboard)[\\/]/,
+              test: /node_modules[\\/](lodash-es|@electerm[\\/]manate|classnames|json-deep-copy|fast-deep-equal|filesize|dayjs|nanoid|uid|is-plain-object|copy-to-clipboard)[\\/]/,
               priority: 18
             },
             {

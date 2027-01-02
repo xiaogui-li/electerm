@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 
 async function load () {
-  return import('../../client/common/tab-bell.js')
+  return import('../../client/common/tab-bell.ts')
 }
 
 const none = { mark: false, desktop: false }
@@ -86,4 +86,23 @@ test('desktop bell notifications are rate limited per tab', async () => {
   assert.equal(bellNotifyAllowed('a', 1000 + bellNotifyIntervalMs), true)
   forgetBellNotify('a')
   assert.equal(bellNotifyAllowed('a', 1000 + bellNotifyIntervalMs + 1), true)
+})
+
+test('a message replaces the plain bell sent just before it', async () => {
+  const { bellNotifyAllowed, bellNotifyIntervalMs } = await load()
+  assert.equal(bellNotifyAllowed('bell-first', 1000), true)
+  assert.equal(bellNotifyAllowed('bell-first', 1001, true), true)
+  // The interval restarts at the message, for bells and messages alike, so a
+  // loop that sends both cannot get around the limit.
+  assert.equal(bellNotifyAllowed('bell-first', 1002), false)
+  assert.equal(bellNotifyAllowed('bell-first', 1003, true), false)
+  assert.equal(bellNotifyAllowed('bell-first', 1000 + bellNotifyIntervalMs), false)
+  assert.equal(bellNotifyAllowed('bell-first', 1001 + bellNotifyIntervalMs), true)
+})
+
+test('a plain bell never replaces the message sent just before it', async () => {
+  const { bellNotifyAllowed } = await load()
+  assert.equal(bellNotifyAllowed('message-first', 1000, true), true)
+  assert.equal(bellNotifyAllowed('message-first', 1001), false)
+  assert.equal(bellNotifyAllowed('message-first', 1002, true), false)
 })

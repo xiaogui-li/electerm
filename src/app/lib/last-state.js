@@ -4,13 +4,9 @@
 
 const { dbAction } = require('./db')
 const log = require('../common/log')
-let count = 0
+
+// NeDB compacts each table on its own write queue.
 const set = (key, value) => {
-  count = count + 1
-  if (count > 100) {
-    count = 0
-    dbAction('compactDatafile').catch(log.error)
-  }
   return dbAction('lastStates', 'update', {
     _id: key
   }, {
@@ -22,9 +18,10 @@ const set = (key, value) => {
 }
 
 // Callers that must distinguish a missing setting from a failed read use read().
-const read = async (key) => {
+// Apply a fallback only for an absent row. A damaged row may lack a value.
+const read = async (key, missing = null) => {
   const res = await dbAction('lastStates', 'findOne', { _id: key })
-  return res ? res.value : null
+  return res ? res.value : missing
 }
 
 const get = key => read(key).catch(e => {

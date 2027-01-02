@@ -1,0 +1,15 @@
+// Compatibility exports for existing clients. Import the domain modules
+// directly in new code to avoid loading renderer assets and window state.
+export * from './app-info.ts'
+export { isWin, isMac, isMacJs, ctrlOrCmd } from './platform.ts'
+export * from './window-controls.ts'
+export * from './constants/bookmark.ts'
+export * from './constants/connection.ts'
+export * from './constants/layout.ts'
+export * from './constants/links.ts'
+export * from './constants/serial.ts'
+export * from './constants/settings.ts'
+export * from './constants/storage.ts'
+export * from './constants/sync.ts'
+export * from './constants/terminal.ts'
+export * from './constants/transfer.ts'

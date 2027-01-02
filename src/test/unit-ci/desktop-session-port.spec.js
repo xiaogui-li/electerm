@@ -16,7 +16,7 @@ if (typeof globalThis.CloseEvent === 'undefined') {
 }
 
 async function desktop (route = 'terminals') {
-  const { installSessionPort } = await import('../../client/entry/session-port.js')
+  const { installSessionPort } = await import('../../client/entry/session-port.ts')
   const win = new EventTarget()
   const requests = []
   Object.assign(win, {
@@ -56,11 +56,13 @@ async function desktop (route = 'terminals') {
 }
 
 test('web sessions keep their own connection URL and desktop requires a capability', async t => {
-  const { ownSession, openTerminalSocket } = await import('../../client/components/terminal/terminal-transport.js')
+  const { ownSession, openTerminalSocket } = await import('../../client/components/terminal/terminal-transport.ts')
   const host = { openSessionSocket: t.mock.fn(() => 'ipc'), releaseSession: t.mock.fn(async () => {}) }
   const getUrl = t.mock.fn(port => 'wss://host.example/base/terminals/tab?port=' + port)
   const session = { pid: 'pid', attachToken: 'secret' }
   assert.throws(() => ownSession({ port: 99 }, host), /Desktop session unavailable/)
+  assert.throws(() => openTerminalSocket({ pid: 'pid' }, host, getUrl), /Desktop session unavailable/)
+  assert.equal(host.openSessionSocket.mock.callCount(), 0)
   const controller = new AbortController()
   assert.equal(ownSession(session, host, controller.signal), session)
   assert.equal(openTerminalSocket(session, host, getUrl), 'ipc')
@@ -184,6 +186,68 @@ test('only an opted-in Ctrl+C asks the SSH worker to mark old output', async t =
     assert.equal(!!event.interrupted, interrupted)
     assert.deepEqual(new Uint8Array(event.data), Uint8Array.of(65))
   }
+})
+
+test('a move waits for xterm to drain and resumes the same port on cancellation', async t => {
+  const { socket, requests, attach } = await desktop()
+  const peer = await attach(0)
+  t.after(() => { socket.close(); peer.close() })
+  const open = once(socket, 'open')
+  peer.postMessage({ type: 'open' })
+  await open
+  const order = []
+  socket.onmessage = event => order.push(event.data)
+  const drain = new Promise(resolve => { socket.onTerminalDrain = resolve })
+  const request = once(peer, 'message')
+  const suspended = socket.suspendForMove().then(ok => order.push(ok))
+  assert.equal(socket.suspendForMove(), false)
+  assert.equal(socket.send('before suspend acknowledgement'), false)
+  assert.deepEqual(await request, [{ type: 'suspend' }])
+  peer.postMessage({ type: 'data', data: 'last output' })
+  peer.postMessage({ type: 'suspended' })
+  const parsed = await drain
+  await Promise.resolve()
+  assert.deepEqual(order, ['last output'])
+  assert.equal(socket.send('ignored'), false)
+  parsed()
+  await suspended
+  assert.deepEqual(order, ['last output', true])
+
+  const resume = once(peer, 'message')
+  socket.finishMove(false)
+  assert.deepEqual(await resume, [{ type: 'open' }])
+  assert.equal(socket.send('before resume acknowledgement'), false)
+  const restored = once(socket, 'reattached')
+  peer.postMessage({ type: 'open' })
+  await restored
+  const input = once(peer, 'message')
+  socket.send('live')
+  assert.deepEqual(await input, [{ type: 'data', data: 'live' }])
+  assert.equal(requests.length, 1)
+})
+
+test('a successful move closes only the renderer port, without terminating or reclaiming the shell', async t => {
+  const { socket, requests, attach } = await desktop()
+  const peer = await attach(0)
+  t.after(() => { socket.close(); peer.close() })
+  const open = once(socket, 'open')
+  peer.postMessage({ type: 'open' })
+  await open
+  const frames = []
+  peer.on('message', frame => frames.push(frame))
+  const request = once(peer, 'message')
+  const suspended = socket.suspendForMove()
+  await request
+  peer.postMessage({ type: 'suspended' })
+  assert.equal(await suspended, true)
+  socket.onclose = assert.fail
+  const closed = once(peer, 'close')
+  socket.finishMove(true)
+  socket.close()
+  await closed
+  assert.equal(socket.readyState, WebSocket.CLOSED)
+  assert.deepEqual(frames, [{ type: 'suspend' }])
+  assert.equal(requests.length, 1)
 })
 
 test('a dropped port reattaches the same socket and discards input typed in the gap', async () => {
@@ -313,7 +377,7 @@ test('SFTP, FTP and file transfers bypass the desktop WebSocket worker and route
   const prevWindow = global.window
   global.window = win
   t.after(() => { global.window = prevWindow })
-  const { default: initWs } = await import('../../client/common/ws.js')
+  const { default: initWs } = await import('../../client/common/ws.ts')
   await assert.rejects(initWs('unknown', 'unexpected'), /Unsupported session channel/)
   await assert.rejects(initWs('sftp', 'missing', 'pid'), /unavailable/)
   for (const [i, type] of ['sftp', 'sftp', 'transfer'].entries()) {

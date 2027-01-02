@@ -225,4 +225,4 @@ function createSignaling (host, port, notify) {
   return { listen, connect, answer, close }
 }
 
-module.exports = { addresses, isLanAddress, createSignaling }
+module.exports = { addresses, isLanAddress, createSignaling, certificate, checkSdp }

@@ -10,7 +10,7 @@ const assert = require('node:assert/strict')
 let normalizeReleaseTag
 
 before(async () => {
-  const mod = await import('../../client/common/normalize-release-tag.js')
+  const mod = await import('../../client/common/normalize-release-tag.ts')
   normalizeReleaseTag = mod.default
 })
 

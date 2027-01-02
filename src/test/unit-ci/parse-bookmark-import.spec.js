@@ -5,9 +5,9 @@ let parseBookmarkImport
 let collectUncategorizedBookmarks
 
 before(async () => {
-  const mod = await import('../../client/common/parse-bookmark-import.js')
+  const mod = await import('../../client/common/parse-bookmark-import.ts')
   parseBookmarkImport = mod.default
-  const uncategorized = await import('../../client/common/bookmark-uncategorized.js')
+  const uncategorized = await import('../../client/common/bookmark-uncategorized.ts')
   collectUncategorizedBookmarks = uncategorized.collectUncategorizedBookmarks
 })
 
@@ -60,6 +60,11 @@ describe('parseBookmarkImport', () => {
     assert.deepStrictEqual(parseBookmarkImport(web).bookmarks, [web])
   })
 
+  test('a single local terminal needs no host, serial path or URL', () => {
+    const local = { id: 'l1', title: 'Terminal', type: 'local', startDirectoryLocal: '/tmp' }
+    assert.deepStrictEqual(parseBookmarkImport(local).bookmarks, [local])
+  })
+
   test('rejects a malformed row ID before applying any part of a batch', () => {
     const valid = bookmark('first')
     const bad = { host: 'bad.example', id: { bad: 1 } }
@@ -68,8 +73,52 @@ describe('parseBookmarkImport', () => {
     assert.throws(() => parseBookmarkImport({
       bookmarks: [valid], bookmarkGroups: [{ id: ['bad'] }]
     }), /bookmarkGroups\[0\]\.id/)
-    const compatible = [{ host: 'new.example' }, { host: 'legacy.example', id: 42 }]
-    assert.deepEqual(parseBookmarkImport(compatible).bookmarks, compatible)
+    assert.throws(() => parseBookmarkImport({ ...valid, _id: 'other' }), /Inconsistent bookmarks/)
+  })
+
+  test('rejects non-object rows and non-finite IDs and keeps legacy ID types', async () => {
+    const { normalizeImportIds } = await import('../../client/common/validate-import-ids.ts')
+    for (const row of [null, false, [], 'text', { id: Infinity }, { _id: NaN }]) {
+      assert.throws(() => parseBookmarkImport([bookmark('valid'), row]), /Invalid bookmarks\[1\]/)
+    }
+    assert.throws(() => normalizeImportIds(null, 'bookmarks'), /Expected an array of bookmarks/)
+    const rows = [{ id: '', _id: 1 }, { id: '1', _id: null }]
+    assert.deepEqual(normalizeImportIds(rows, 'bookmarks'), [{ id: 1 }, { id: '1' }])
+    assert.equal(rows[0]._id, 1)
+  })
+
+  test('rejects numeric zero before generating IDs can break folder references', () => {
+    for (const id of [{ id: 0 }, { _id: 0 }, { id: 'saved', _id: 0 }, { id: 0, _id: 'saved' }]) {
+      assert.throws(() => parseBookmarkImport({
+        bookmarks: [{ host: 'a', ...id }],
+        bookmarkGroups: [{ id: 'home', bookmarkIds: [0] }]
+      }), /Invalid bookmarks/)
+    }
+    assert.throws(() => parseBookmarkImport({
+      bookmarks: [], bookmarkGroups: [{ id: 0 }]
+    }), /Invalid bookmarkGroups/)
+    assert.equal(parseBookmarkImport([{ _id: '0' }]).bookmarks[0].id, '0')
+  })
+
+  test('assigns distinct IDs and uses legacy storage IDs before building group memberships', () => {
+    const { bookmarks, bookmarkGroups } = parseBookmarkImport({
+      bookmarks: [{ host: 'one' }, { host: 'two' }, { host: 'old', _id: 'old' }, { id: 42 }],
+      bookmarkGroups: [{ _id: 'group', bookmarkIds: ['old'] }]
+    })
+    assert.ok(bookmarks[0].id && bookmarks[1].id)
+    assert.notEqual(bookmarks[0].id, bookmarks[1].id)
+    assert.deepEqual(bookmarks[2], { host: 'old', id: 'old' })
+    assert.equal(bookmarks[3].id, 42)
+    assert.deepEqual(bookmarkGroups, [{ id: 'group', bookmarkIds: ['old'] }])
+  })
+
+  test('rejects duplicate normalized IDs unless the importer merges by ID', async () => {
+    const { normalizeImportIds } = await import('../../client/common/validate-import-ids.ts')
+    const rows = [{ _id: 'same' }, { id: 'same' }]
+    for (const name of ['quickCommands', 'triggers', 'bookmarks']) {
+      assert.throws(() => normalizeImportIds(rows, name), /Duplicate/)
+    }
+    assert.deepEqual(parseBookmarkImport(rows).bookmarks, [{ id: 'same' }, { id: 'same' }])
   })
 
   test('an object that is not bookmarks is reported instead of importing nothing', () => {

@@ -1214,7 +1214,7 @@ describe('session-ssh auth flows', () => {
   })
 
   test('a saved second-factor password still permits local and jump-host key discovery', async t => {
-    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.js')
+    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.ts')
     let accountPassword = PASSWORD
     const key = utils.generateKeyPairSync('ed25519')
     const file = path.join(process.env.sshKeysPath, 'id_ed25519')
@@ -1584,11 +1584,15 @@ describe('session-ssh auth flows', () => {
         rows: 31,
         cols: 97,
         envLang: 'fr_FR.UTF-8',
-        setEnv: 'EDITOR=vi',
+        setEnv: 'EDITOR=vi GREP_OPTIONS=--color=always',
         encode: 'latin1'
       }, createPromptWs(() => []))
       assert.deepEqual([pty.term, pty.rows, pty.cols], ['xterm-color', 31, 97])
-      assert.deepEqual(env, { LANG: 'fr_FR.UTF-8', EDITOR: 'vi' })
+      assert.deepEqual(env, {
+        LANG: 'fr_FR.UTF-8',
+        EDITOR: 'vi',
+        GREP_OPTIONS: '--color=always'
+      })
 
       const input = once(stream, 'data', { signal: AbortSignal.timeout(3000) })
       term.resize(112, 42)

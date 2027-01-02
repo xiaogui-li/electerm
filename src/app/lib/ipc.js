@@ -10,18 +10,27 @@ const {
   dialog,
   powerMonitor,
   globalShortcut,
-  shell,
-  webContents
+  shell
 } = require('electron')
 const path = require('path')
 const globalState = require('./glob-state')
+const {
+  windowKey,
+  consumeInitialTab,
+  getFocusedWindow,
+  getWindowByWebContents,
+  getWindowState,
+  getWindows,
+  setCloseAction
+} = require('./window-manager')
 const { isSameOrigin } = require('./nav-guard')
 const log = require('../common/log')
 const ipcSyncFuncs = require('./ipc-sync')
 const { opaqueHex } = require('./startup-theme')
 const { getOverlayColors } = require('./title-bar')
 const { dbAction: databaseAction, tables } = require('./db')
-const { dbAction, saveAIChatImageTurn } = require('./ai-chat-files').withChatFiles(databaseAction)
+const { withChatFiles, stageChatImage, discardChatImage } = require('./ai-chat-files')
+const { dbAction, saveAIChatImageTurn } = withChatFiles(databaseAction)
 const { createLoadInitData } = require('./init-data')
 // The upgrade module owns the "a brand new db has to be seeded before anyone
 // reads it" rule, so the batched read asks it first. Called (not required)
@@ -58,21 +67,20 @@ const {
 } = require('./auth')
 const initServer = require('./init-server')
 const { getOsLocale, resolveLanguage, loadLocale, langs } = require('./locales')
-const { saveUserConfig } = require('./user-config-controller')
-const { changeHotkeyReg, initShortCut } = require('./shortcut')
+const { saveUserConfig: persistUserConfig, sharedSettings } = require('./user-config-controller')
+const { withHotkeyRegistration, initShortCut } = require('./shortcut')
 const lastStateManager = require('./last-state')
 const { createDialogLastDir } = require('./dialog-last-dir')
 const {
   registerDeepLink,
   unregisterDeepLink,
-  checkProtocolRegistration,
-  getPendingDeepLink
+  checkProtocolRegistration
 } = require('./deep-link')
-const { getPendingVvFile } = require('./vv-file-open')
 const {
   packInfo,
   appPath,
   isDev,
+  isMac,
   isWin,
   exePath,
   isPortable,
@@ -136,14 +144,16 @@ function isExportedIpcFunc (obj, name) {
 // still be ours (./nav-guard.js enforces the same thing at the navigation).
 // `event.senderFrame` is null once the frame is gone (reload/crash race).
 function isTrustedIpcSender (event) {
-  const win = globalState.get('win')
-  if (!win || win.isDestroyed()) {
-    return false
-  }
-  return event.sender === win.webContents &&
+  return !!getWindowByWebContents(event.sender) &&
     !!event.senderFrame &&
     isSameOrigin(event.senderFrame.url, globalState.get('appOrigin'))
 }
+
+function createNewWindow (options) {
+  return require('./create-window').createWindow(globalState.get('config'), options)
+}
+
+let ipcInitialized = false
 
 // Electron 43 made file dialogs default to Downloads and stopped the OS from
 // restoring the last used directory, so we keep that memory ourselves. See
@@ -154,30 +164,53 @@ const dialogLastDir = createDialogLastDir({
   log: console
 })
 
-async function initAppServer () {
+let serverStart
+
+function initAppServer (startup) {
+  // Two windows can open during the same launch. Keep one server and one
+  // current settings object, even if the first window is still starting.
+  if (!serverStart) {
+    serverStart = prepareServer(startup).catch(err => {
+      serverStart = null
+      throw err
+    })
+  }
+  return serverStart
+}
+
+async function prepareServer (startup) {
   const {
     credentials, config
-  } = await getConfig(globalState.get('serverInited'))
+  } = await getConfig(globalState.get('serverInited'), startup)
   // must happen before the server child is forked: it opens its own log level
   // from the inherited ELECTERM_DEBUG (see ../server/child-process.js)
   log.setDebugMode(!!config.debug)
   const sysLocale = getOsLocale()
   config.language = resolveLanguage(config.language, sysLocale)
+  if (!globalState.get('serverInited')) await initPassword(credentials)
+  // Create the native window while the backend starts. Only navigation
+  // depends on the child successfully binding its port.
+  const ready = startServer(config, sysLocale)
+  ready.catch(() => { serverStart = null })
+  return { ready }
+}
+
+async function startServer (config, sysLocale) {
   if (!globalState.get('serverInited')) {
-    await initPassword(credentials)
-    // The old upgrade downloader asked the main process to reveal the
-    // installer in the temp folder, which popped a File Explorer window over
-    // the install wizard. The current updater launches the installer
-    // directly, so no child message has to be handled here.
-    // @author xiaogui
-    // @since 2026-11-25 13:10:21
-    await initServer(config, {
+    const child = await initServer(config, {
       ...process.env,
       widgetRoot: getUserWidgetDir(),
       widgetAppOrigin: `http://127.0.0.1:${isDev ? process.env.devPort || 5570 : config.port}`,
       appPath,
       sshKeysPath
     }, sysLocale)
+    child.on('message', (m) => {
+      if (m && m.showFileInFolder) {
+        if (!isMac) {
+          shell.showItemInFolder(m.showFileInFolder)
+        }
+      }
+    })
     globalState.set('serverInited', true)
   }
   globalState.set('config', config)
@@ -189,7 +222,7 @@ async function initAppServer () {
 const NON_APP_SCHEME = /^(devtools|electerm-widget|chrome|chrome-extension|about|data):/i
 
 function appWindows () {
-  return webContents.getAllWebContents().filter(wc => (
+  return getWindows().map(win => win.webContents).filter(wc => (
     !wc.isDestroyed() &&
     wc.getType() === 'window' &&
     !NON_APP_SCHEME.test(wc.getURL() || '')
@@ -205,7 +238,36 @@ function broadcastWidgetEvent (event, payload) {
   }
 }
 
+let profileRevision = 0
+
+// Only send the collection name. Each document reads the new snapshot
+// after authorization, so a locked or reloading window receives no data.
+function notifyProfileChange (name, except) {
+  profileRevision++
+  for (const wc of appWindows()) {
+    if (wc === except || !isSameOrigin(wc.getURL(), globalState.get('appOrigin'))) continue
+    try {
+      wc.send('profile-change', name)
+    } catch {
+      // A renderer reloading during a write will take a fresh snapshot.
+    }
+  }
+}
+
+const { checkHotkey, saveUserConfig } = withHotkeyRegistration(globalShortcut, getFocusedWindow, persistUserConfig)
+const profile = require('./profile-data').createProfileData({
+  dbAction,
+  tables,
+  saveUserConfig,
+  getConfig: sharedSettings,
+  notify: notifyProfileChange
+})
+
 function initIpc () {
+  if (ipcInitialized) {
+    return
+  }
+  ipcInitialized = true
   // Widget stylesheets are applied in the renderer (see
   // client/common/widget-style-host.js), so a widget's css travels as an ipc
   // event to every app window. Same code path on desktop and in the web app:
@@ -213,14 +275,23 @@ function initIpc () {
   cssBus.configure(payload => broadcastWidgetEvent('widget-css', payload))
   clientAssetEvents.on('change', payload => broadcastWidgetEvent('widget-assets', payload))
   powerMonitor.on('resume', () => {
-    globalState.get('win').webContents.send('power-resume', null)
+    getWindows().forEach(win => win.webContents.send('power-resume', null))
   })
   async function init (documents, documentId) {
-    const config = globalState.get('config')
     const { required: locked, recoveryFile } = getPasswordState()
     if (!locked && !documents.authorize(documentId)) throw new Error('Desktop document unavailable')
+    // A reload reuses the sender's WebContents and misses notifications
+    // for its previous document's writes. Read after those saves drain.
+    // Authorize first so the parallel startup reads can proceed.
+    const { config, revision } = await profile.enqueue(() => ({
+      config: globalState.get('config'),
+      revision: profileRevision
+    }))
     const { language, lang } = loadLocale(config.language)
+    const win = getWindowByWebContents(documents.owner(documentId))
     const globs = {
+      profileRevision: revision,
+      restoreWindow: getWindowState(win).restore,
       passwordRecoveryFile: recoveryFile,
       config: { ...config, language, requireAuth: locked, tokenElecterm: documentId },
       langs,
@@ -233,7 +304,7 @@ function initIpc () {
       widgetLogPath: widgetLog.getLogDir()
     }
     globs.menuAccelerators = initApp(lang, globs.config)
-    initShortCut(globalShortcut, globalState.get('win'), config)
+    initShortCut(globalShortcut, getFocusedWindow, config)
     return globs
   }
 
@@ -264,7 +335,12 @@ function initIpc () {
       console.error('[security] blocked IPC call: ' + name)
       return
     }
-    const result = ipcSyncFuncs[name](...args)
+    const funcArgs = name === 'isMaximized'
+      ? [getWindowByWebContents(event.sender), ...args]
+      : args
+    const result = ipcSyncFuncs[name](...funcArgs)
+    // Storage keys are computed when the renderer modules load, before init.
+    if (name === 'getConstants') result.windowSlot = getWindowState(getWindowByWebContents(event.sender)).slot
     // Electron 44 made the clipboard module async: clipboard.readText() now
     // returns a Promise. A Promise cannot be structured-cloned into a sync IPC
     // reply, so assigning one to event.returnValue throws "An object could not
@@ -320,33 +396,35 @@ function initIpc () {
     decryptAsync,
     safeEncrypt: (str) => safeEncrypt(str),
     safeDecrypt: (str) => safeDecrypt(str),
-    dbAction,
-    loadInitData,
+    newWindow: async () => {
+      return !!(await createNewWindow())
+    },
     getScreenSize,
-    closeApp: (closeAction = '') => {
-      globalState.set('closeAction', closeAction)
-      const win = globalState.get('win')
-      win && win.close()
+    closeApp: (win, closeAction = '') => {
+      setCloseAction(win, closeAction)
+      win.close()
     },
-    exit: () => {
-      const win = globalState.get('win')
-      win && win.close()
+    exit: win => {
+      win.close()
     },
-    restart: (closeAction = '') => {
-      globalState.set('closeAction', '')
-      globalState.get('win').close()
+    quit: () => {
+      globalState.set('quitting', true)
+      app.quit()
+    },
+    restart: () => {
+      globalState.set('quitting', true)
       relaunch()
+      app.quit()
     },
-    setCloseAction: (closeAction = '') => {
-      globalState.set('closeAction', closeAction)
+    setCloseAction: (win, closeAction = '') => {
+      setCloseAction(win, closeAction)
     },
-    minimize: () => {
-      globalState.get('win').minimize()
+    minimize: win => {
+      win.minimize()
     },
     // Used by the terminal bell desktop notification: clicking it brings
     // electerm back from another window or from the taskbar.
-    focusWindow: () => {
-      const win = globalState.get('win')
+    focusWindow: win => {
       if (!win || win.isDestroyed()) return
       if (win.isMinimized()) win.restore()
       win.show()
@@ -355,38 +433,32 @@ function initIpc () {
     listItermThemes: id => require('./iterm-theme').listItermThemes(id),
     maximize,
     unmaximize,
-    openDevTools: () => {
-      globalState.get('win').webContents.openDevTools()
+    openDevTools: win => {
+      win.webContents.openDevTools()
     },
-    setWindowSize: (update) => {
+    setWindowSize: (win, update) => {
       // Windows saves native placement directly from BrowserWindow events.
-      if (!isWin) lastStateManager.set('windowSize', update)
+      if (!isWin) lastStateManager.set(windowKey('windowSize', getWindowState(win).slot), update)
     },
-    saveUserConfig,
-    saveAIChatImageTurn,
     AIchat: (...args) => require('./ai').AIchat(...args),
     AIchatWithTools: (...args) => require('./ai').AIchatWithTools(...args),
     AIlistModels: (...args) => require('./ai').AIlistModels(...args),
     getStreamContent: (...args) => require('./ai').getStreamContent(...args),
     stopStream: (...args) => require('./ai').stopStream(...args),
     abortAIRequest: (...args) => require('./ai').abortAIRequest(...args),
-    setTitle: (title) => {
-      const win = globalState.get('win')
+    setTitle: (win, title) => {
       win && win.setTitle(packInfo.name + ' - ' + title)
     },
-    setBackgroundColor: (color) => {
-      const win = globalState.get('win')
+    setBackgroundColor: (win, color) => {
       win && win.setBackgroundColor(color === null ? '#00000000' : opaqueHex(color))
     },
     // Windows + system title bar only (window controls overlay)
-    setTitleBarOverlay: (opts = {}) => {
-      const win = globalState.get('win')
+    setTitleBarOverlay: (win, opts = {}) => {
       if (win && process.platform === 'win32' && globalState.get('systemTitleBar')) {
         win.setTitleBarOverlay(getOverlayColors({ 'main-dark': opts.color, text: opts.symbolColor }))
       }
     },
-    changeHotkey: changeHotkeyReg(globalShortcut, globalState.get('win')),
-    initCommandLine,
+    changeHotkey: hotkey => profile.enqueue(() => checkHotkey(hotkey)),
     // No renderer-supplied options: the main process owns platform/execPath.
     // `packaged` is the guard against a dev run, where execPath is Electron.
     getElectermCommandStatus: () =>
@@ -396,8 +468,8 @@ function initIpc () {
     uninstallElectermCommand: () =>
       require('./install-command').uninstallCommand({ packaged: app.isPackaged }),
     explorerContextMenu: action => require('./explorer-context-menu').explorerContextMenu(action, app.isPackaged),
-    watchFile: (...args) => require('./watch-file').watchFile(...args),
-    unwatchFile: (...args) => require('./watch-file').unwatchFile(...args),
+    watchFile: (win, path) => require('./watch-file').watchFile(path, win.webContents),
+    unwatchFile: (win, path) => require('./watch-file').unwatchFile(path, win.webContents),
     openFileWithEditor: (...args) => require('./open-file-with-editor').openFileWithEditor(...args),
     // open an RDP bookmark with the local Windows client, see ./native-rdp-win.js
     launchNativeRdp: (...args) => require('./native-rdp-win').launchNativeRdp(...args),
@@ -412,17 +484,12 @@ function initIpc () {
     registerDeepLink,
     unregisterDeepLink,
     checkProtocolRegistration,
-    getPendingDeepLink,
-    getPendingVvFile,
     // macOS RDP with Control/Command swapped: the renderer sends Cmd as Ctrl,
     // but a registered app-menu accelerator (Cmd+C/V/A/Z/X) is consumed by
     // AppKit before the page sees the keydown, so those keys would never reach
     // the remote. The renderer scopes this to "the swapped canvas has focus".
-    setRdpSwapCtrlCmd: (active) => {
-      const win = globalState.get('win')
-      if (win && !win.isDestroyed()) {
-        win.webContents.setIgnoreMenuShortcuts(!!active)
-      }
+    setRdpSwapCtrlCmd: (win, active) => {
+      win.webContents.setIgnoreMenuShortcuts(!!active)
     },
     getEnv: (key) => {
       if (key) {
@@ -435,15 +502,147 @@ function initIpc () {
       )
     }
   }
+  const windowScopedAsyncFuncs = new Set([
+    'getScreenSize',
+    'closeApp',
+    'exit',
+    'setCloseAction',
+    'minimize',
+    'maximize',
+    'unmaximize',
+    'openDevTools',
+    'focusWindow',
+    'setWindowSize',
+    'watchFile',
+    'unwatchFile',
+    'setTitle',
+    'setBackgroundColor',
+    'setTitleBarOverlay',
+    'setRdpSwapCtrlCmd'
+  ])
   const authorizedAction = action => (documents, id, ...args) => {
     if (!documents.isAuthorized(id)) throw new Error('auth required')
     return action(...args)
   }
+  const authorizedOwner = action => (documents, id, ...args) => {
+    if (!documents.isAuthorized(id)) throw new Error('auth required')
+    return action(documents.owner(id), ...args)
+  }
+  function writeProfile (owner, name, write) {
+    return profile.enqueue(async () => {
+      const result = await write()
+      notifyProfileChange(name, owner)
+      return result
+    })
+  }
+  let lastAutoSync = 0
+  let tabTransfers
+  function transfers () {
+    tabTransfers ??= require('./tab-transfer').createTabTransfers(() => globalState.get('desktopSessions'))
+    return tabTransfers
+  }
   const documentGlobals = {
+    autoSyncDue: authorizedAction(interval => {
+      const sync = globalState.get('config').syncSetting
+      return sync?.autoSync && sync.autoSyncInterval === interval && Date.now() - lastAutoSync >= interval * 60000
+    }),
+    recordAutoSync: authorizedAction(() => { lastAutoSync = Date.now() }),
     init,
+    // Validate the preload after any writes queued while the UI was loading.
+    getProfileRevision: authorizedAction(() => profile.enqueue(() => profileRevision)),
+    // The few direct writers (startup migrations and attachment storage)
+    // participate in the same queue as ordinary watched changes.
+    loadInitData: authorizedAction(names => profile.enqueue(() => loadInitData(names))),
+    dbAction: authorizedOwner((owner, name, op, ...args) => {
+      const run = () => dbAction(name, op, ...args)
+      if (!profile.collections.has(name)) return run()
+      if (['insert', 'update', 'remove'].includes(op)) return writeProfile(owner, name, run)
+      return profile.enqueue(run)
+    }),
+    saveUserConfig: authorizedOwner((owner, patch) =>
+      writeProfile(owner, 'config', () => saveUserConfig(patch))),
+    pasteClipboard: authorizedOwner(owner => owner.paste()),
+    // Quit must wait for cleanup if the window closes during a paste.
+    stageChatImage: (documents, id, ...args) =>
+      profile.enqueue(() => stageChatImage(documents, id, ...args)),
+    // Closing the panel can release its drafts while a send is still reading them.
+    discardChatImage: (documents, id, name) => profile.enqueue(() => discardChatImage(id, name)),
+    saveAIChatImageTurn: (documents, id, row) => {
+      if (!documents.isAuthorized(id)) throw new Error('auth required')
+      return writeProfile(documents.owner(id), 'aiChatHistory', () => saveAIChatImageTurn(row, id))
+    },
+    commitProfileChange: authorizedOwner(profile.commit),
+    restoreProfile: authorizedOwner(profile.restore),
+    readProfile: authorizedAction(name => profile.enqueue(() => {
+      if (name === 'config') return sharedSettings()
+      if (!profile.collections.has(name)) throw new Error('Unknown profile collection')
+      return loadInitData([name])
+    })),
+    initCommandLine: authorizedOwner(owner => {
+      const state = getWindowState(getWindowByWebContents(owner))
+      const launch = state.launch
+      state.launch = null
+      return launch || (!state.secondary && initCommandLine())
+    }),
+    moveTabToNewWindow: async (documents, from, position = {}) => {
+      if (!documents.isAuthorized(from)) return false
+      const win = getWindowByWebContents(documents.owner(from))
+      const sourceBounds = win.getNormalBounds()
+      const hasPosition = Number.isFinite(position.x) && Number.isFinite(position.y)
+      const bounds = {
+        ...sourceBounds,
+        x: hasPosition ? Math.round(position.x - sourceBounds.width / 2) : sourceBounds.x + 24,
+        y: hasPosition ? Math.round(position.y - 24) : sourceBounds.y + 24
+      }
+      const target = await createNewWindow({ initialTab: { from }, bounds })
+      return getWindowState(target)?.transfer || false
+    },
+    getInitialTab: (documents, to) => {
+      if (!documents.isAuthorized(to)) throw new Error('auth required')
+      const win = getWindowByWebContents(documents.owner(to))
+      const initial = consumeInitialTab(win)
+      if (!initial) return null
+      const { finishTransfer } = getWindowState(win)
+      if (!documents.isAuthorized(initial.from)) return finishTransfer(false)
+      return transfers().request(documents, initial.from, to, finishTransfer)
+    },
+    requestTabDrop: async (documents, to, slot, dragId) => {
+      const source = getWindows().find(win => getWindowState(win).slot === slot)
+      if (!source || typeof dragId !== 'string') return false
+      const offer = await transfers().request(documents, getWindowState(source).readyDocument, to, ticket => {
+        source.webContents.send('tab-drop', { dragId, ticket })
+      })
+      // DOM focus alone would leave keystrokes going to the source shell.
+      // Don't steal focus if the user switched away during a confirmation.
+      if (offer && BrowserWindow.getFocusedWindow() === source) {
+        getWindowByWebContents(documents.owner(to))?.focus()
+      }
+      return offer
+    },
+    setTabMoveConfirming: (...args) => transfers().setTabMoveConfirming(...args),
+    offerTab: (...args) => transfers().offerTab(...args),
+    claimTab: (...args) => transfers().claimTab(...args),
+    // The backend port (hence the localStorage origin) can change on
+    // restart. Keep each slot's encrypted workspace and UI state together.
+    windowStorage: authorizedOwner((owner, snapshot) => {
+      const key = windowKey('windowStorage', getWindowState(getWindowByWebContents(owner)).slot)
+      return profile.enqueue(() => snapshot === undefined
+        ? lastStateManager.read(key)
+        : lastStateManager.set(key, snapshot))
+    }),
+    windowReady: authorizedOwner(owner => {
+      const win = getWindowByWebContents(owner)
+      const state = getWindowState(win)
+      state.restore = true
+      state.readyDocument = globalState.get('desktopDocuments').current(owner)
+      return state.pendingLaunches.splice(0)
+    }),
     remoteDesktop: (documents, id, ...args) => {
       if (!documents.isAuthorized(id)) throw new Error('auth required')
-      return require('./remote-desktop').dispatch(documents, id, ...args)
+      const run = () => require('./remote-desktop').dispatch(documents, id, ...args)
+      // Serialize local preference patches and reads across windows without
+      // delaying signaling or live input behind storage operations.
+      return ['savePreferences', 'preferences', 'hostState'].includes(args[0]) ? profile.enqueue(run) : run()
     },
     listAgentIdentities: authorizedAction(setting => require('./ssh-smart-card').listAgentIdentities(setting)),
     changeSshProvider: authorizedAction((action, pin) => require('./ssh-smart-card').changeProvider(async () => {
@@ -474,12 +673,17 @@ function initIpc () {
     checkPassword: (documents, id, password) => checkPassword(password) && documents.authorize(id),
     setPassword: (documents, id, password) => {
       if (!documents.isAuthorized(id)) return false
-      return setPassword(password)
+      return profile.enqueue(() => setPassword(password))
     }
   }
   ipcMain.handle('async', (event, { name, args }) => {
     if (isTrustedIpcSender(event)) {
-      if (isExportedIpcFunc(asyncGlobals, name)) return asyncGlobals[name](...args)
+      if (isExportedIpcFunc(asyncGlobals, name)) {
+        if (windowScopedAsyncFuncs.has(name)) {
+          return asyncGlobals[name](getWindowByWebContents(event.sender), ...args)
+        }
+        return asyncGlobals[name](...args)
+      }
       if (isExportedIpcFunc(documentGlobals, name) && event.senderFrame === event.sender.mainFrame) {
         const documents = globalState.get('desktopDocuments')
         if (!documents) throw new Error('Desktop backend unavailable')
@@ -519,3 +723,4 @@ function initIpc () {
 
 exports.initIpc = initIpc
 exports.initAppServer = initAppServer
+exports.pendingProfileWrites = profile.pending

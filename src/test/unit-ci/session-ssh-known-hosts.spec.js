@@ -258,4 +258,109 @@ describe('ssh known_hosts verification', () => {
       await fs.promises.rm(tempDir, { recursive: true, force: true })
     }
   })
+
+  test('keeps servers on different ports of one host apart', async () => {
+    const tempDir = await fs.promises.mkdtemp(join(os.tmpdir(), 'electerm-known-hosts-'))
+    try {
+      const knownHostsPath = join(tempDir, 'known_hosts')
+      const host = 'example.test'
+      const hostKey = createHostKey('host')
+      const containerKey = createHostKey('container')
+      const newContainerKey = createHostKey('new container')
+      const status = async (port, hostKey) => {
+        const result = await checkKnownHosts({ host, port, hostKey, knownHostsPath })
+        return result.status
+      }
+      await appendKnownHost({ host, port: 22, hostKey, knownHostsPath })
+
+      // Another key on another port is an unknown server, not a changed key
+      assert.equal(await status(2222, containerKey), 'not-found')
+      // The same sshd on a second port is already known
+      assert.equal(await status(2222, hostKey), 'match')
+
+      await appendKnownHost({ host, port: 2222, hostKey: containerKey, knownHostsPath })
+      assert.equal(await status(2222, containerKey), 'match')
+      assert.equal(await status(2222, newContainerKey), 'mismatch')
+      assert.equal(await status(2222, hostKey), 'mismatch')
+
+      // Updating the key of one port keeps the entry of the other
+      await replaceKnownHost({ host, port: 2222, hostKey: newContainerKey, knownHostsPath })
+      assert.equal(await status(2222, newContainerKey), 'match')
+      assert.equal(await status(22, hostKey), 'match')
+      assert.equal(await status(22, containerKey), 'mismatch')
+    } finally {
+      await fs.promises.rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a revoked key of a host is refused on every port', async () => {
+    const tempDir = await fs.promises.mkdtemp(join(os.tmpdir(), 'electerm-known-hosts-'))
+    try {
+      const knownHostsPath = join(tempDir, 'known_hosts')
+      const hostKey = createHostKey('revoked')
+      await fs.promises.writeFile(
+        knownHostsPath,
+        `@revoked example.test ssh-ed25519 ${hostKey.toString('base64')}\n`
+      )
+      for (const port of [22, 2222]) {
+        const result = await checkKnownHosts({
+          host: 'example.test',
+          port,
+          hostKey,
+          knownHostsPath
+        })
+        assert.equal(result.status, 'revoked')
+      }
+    } finally {
+      await fs.promises.rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  test('host revocations take precedence over saved port keys in either order', async t => {
+    const dir = await fs.promises.mkdtemp(join(os.tmpdir(), 'electerm-known-hosts-'))
+    t.after(() => fs.promises.rm(dir, { recursive: true, force: true }))
+    const knownHostsPath = join(dir, 'known_hosts')
+    const hostKey = createHostKey('revoked')
+    const revoked = `@revoked example.test ssh-ed25519 ${hostKey.toString('base64')}`
+    for (const key of [createHostKey('saved'), hostKey]) {
+      const saved = `[example.test]:2222 ssh-ed25519 ${key.toString('base64')}`
+      for (const lines of [[revoked, saved], [saved, revoked]]) {
+        await fs.promises.writeFile(knownHostsPath, lines.join('\n'))
+        const result = await checkKnownHosts({ host: 'example.test', port: 2222, hostKey, knownHostsPath })
+        assert.equal(result.status, 'revoked')
+      }
+    }
+  })
+
+  test('port exclusions apply to both trusted and revoked fallback keys', async t => {
+    const dir = await fs.promises.mkdtemp(join(os.tmpdir(), 'electerm-known-hosts-'))
+    t.after(() => fs.promises.rm(dir, { recursive: true, force: true }))
+    const knownHostsPath = join(dir, 'known_hosts')
+    const hostKey = createHostKey('shared')
+    for (const [marker, expected] of [['', 'match'], ['@revoked ', 'revoked']]) {
+      await fs.promises.writeFile(knownHostsPath,
+        `${marker}example.test,![example.test]:2222 ssh-ed25519 ${hostKey.toString('base64')}\n`)
+      for (const port of [22, 2222, 3333]) {
+        const result = await checkKnownHosts({ host: 'example.test', port, hostKey, knownHostsPath })
+        assert.equal(result.status, port === 2222 ? 'not-found' : expected)
+      }
+    }
+  })
+
+  test('updating a saved key preserves port-specific revocations', async t => {
+    const dir = await fs.promises.mkdtemp(join(os.tmpdir(), 'electerm-known-hosts-'))
+    t.after(() => fs.promises.rm(dir, { recursive: true, force: true }))
+    const options = { host: 'example.test', port: 2222, knownHostsPath: join(dir, 'known_hosts') }
+    const revoked = createHostKey('revoked')
+    const replacement = createHostKey('replacement')
+    await appendKnownHost({ ...options, hostKey: revoked })
+    await fs.promises.appendFile(options.knownHostsPath,
+      `@revoked [example.test]:2222 ssh-ed25519 ${revoked.toString('base64')}\n`)
+    const status = async hostKey => (await checkKnownHosts({ ...options, hostKey })).status
+    assert.equal(await status(revoked), 'revoked')
+    assert.equal(await status(replacement), 'mismatch')
+    await replaceKnownHost({ ...options, hostKey: replacement })
+    assert.equal(await status(revoked), 'revoked')
+    assert.equal(await status(replacement), 'match')
+  })
 })

@@ -7,11 +7,8 @@ before(async () => {
   global.window = { pre: {}, api: { openDialog: async () => [] } }
   const stubs = {
     '../../common/message': 'export default { warning: m => window.notices.push(m), error: m => window.notices.push(m) }',
-    '../../../common/constants.js': 'export const isWin = false',
-    '../../common/constants.js': 'export const transferTypeMap = {}',
-    '../sftp/file-read.js': 'export const getLocalFileInfo = async path => window.stat(path)',
-    '../components/sftp/file-read': 'export const getFolderFromFilePath = () => ({})',
-    './constants': 'export const typeMap = {}'
+    '../sftp/file-read.ts': 'export const getLocalFileInfo = async path => window.stat(path)',
+    '../components/sftp/file-read': 'export const getFolderFromFilePath = () => ({})'
   }
   const hook = registerHooks({
     resolve (name, context, next) {
@@ -20,10 +17,10 @@ before(async () => {
     }
   })
   try {
-    fileDropMixin = (await import('../../client/components/terminal/mixins/term-file-drop.js')).fileDropMixin
+    fileDropMixin = (await import('../../client/components/terminal/mixins/term-file-drop.ts')).fileDropMixin
     window.stat = () => ({})
-    XmodemClient = (await import('../../client/components/terminal/xmodem-client.js')).XmodemClient
-    TransferClientBase = (await import('../../client/components/terminal/transfer-client-base.js')).TransferClientBase
+    XmodemClient = (await import('../../client/components/terminal/xmodem-client.ts')).XmodemClient
+    TransferClientBase = (await import('../../client/components/terminal/transfer-client-base.ts')).TransferClientBase
   } finally {
     hook.deregister()
   }
@@ -108,6 +105,32 @@ test('remote files cannot upload, even with a stored action or a stale dialog', 
   term.zmodemClient = null
   drop(term)
   assert.deepEqual(term.sent, [])
+})
+
+test('XMODEM requests a single file while other protocols still allow multiple selections', async t => {
+  const term = terminal(t)
+  const client = new XmodemClient(term)
+  t.after(() => client.destroy())
+  const dialog = t.mock.method(window.api, 'openDialog', async () => [])
+  await client.initiateSend()
+  await client.handleAutoSend()
+  await term.zmodemClient.openFileSelect()
+  assert.deepEqual(dialog.mock.calls.map(call => call.arguments[0].properties.includes('multiSelections')), [false, false, true])
+})
+
+test('XMODEM displays received bytes without a percentage until the final size is known', t => {
+  const lines = []
+  const client = new XmodemClient({ term: { write: line => lines.push(line) } })
+  t.after(() => client.destroy())
+  client.savePath = '/tmp'
+  client.onFileStart('firmware.bin', null)
+  assert.doesNotMatch(lines.at(-1), /100%/)
+  client.onProgress({ transferred: 128, speed: 0 })
+  client._doWriteProgress()
+  assert.match(lines.at(-1), /128 B/)
+  assert.doesNotMatch(lines.at(-1), /%|\/0 B/)
+  client.onFileComplete('firmware.bin', '/tmp/firmware.bin')
+  assert.match(lines.at(-2), /100%.*128 B\/128 B.*\[DONE\]/)
 })
 
 test('a missing file cancels the whole batch and releases the client for the next drag', async t => {

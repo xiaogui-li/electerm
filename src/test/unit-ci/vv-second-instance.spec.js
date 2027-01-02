@@ -7,8 +7,7 @@
  * running one. Which mechanism carries it depends on which single-instance
  * path won:
  *
- *   - socket based (src/app/lib/single-instance.js) -- used when
- *     allowMultiInstance is false, the default
+ *   - socket based (src/app/lib/single-instance.js)
  *   - Electron's own 'second-instance' event (src/app/lib/create-app.js)
  *
  * Both must forward the file. The second one used to only restore/focus the
@@ -45,36 +44,57 @@ describe('second instance .vv dispatch', () => {
     assert.strictEqual(findVvFile(['electerm.exe', 'root@example.com']), null)
   })
 
-  it('dispatches parsed and legacy second-instance events with the sender cwd', async t => {
+  function mockStartup (t, createWindow) {
     const { EventEmitter } = require('node:events')
     const Module = require('node:module')
     const noop = () => {}
     const app = Object.assign(new EventEmitter(), {
       setName: noop,
-      whenReady: () => new Promise(() => {})
+      whenReady: () => Promise.resolve()
     })
     const opened = []
     const forwarded = []
+    const windows = []
+    const rememberOpenWindows = t.mock.fn()
     const mocks = {
       electron: { app },
       '../common/runtime-constants': { packInfo: { name: 'electerm' } },
       '../common/app-props': { isTest: true, packInfo: { version: '1' } },
-      './create-window': { createWindow: noop },
-      './window-control': {},
-      './get-config': { getUserConfigNoEnc: () => ({}) },
+      '../server/child-process': { loadSystemCAs: noop },
+      './create-window': { createWindow: createWindow || (async (_, opts) => windows.push(opts)) },
+      './window-control': { waitForWindowWrites: noop, rememberOpenWindows },
+      './on-close': { beforeQuit: noop },
+      './get-config': { getDbConfig: () => ({}) },
+      './glob-state': { set: noop, get: () => ({ allowMultiInstance: true }) },
       './deep-link': { setupDeepLinkHandlers: noop },
       './vv-file-open': { setupVvFileHandlers: noop, openVvFileFromOs: file => opened.push(file) },
       './single-instance': { handleSingleInstance: () => true, forwardSecondInstance: data => forwarded.push(data) },
       './crash-reporter': { setupCrashReporter: noop, setupCommandLineSwitches: noop },
-      '../widgets/protocol': { registerWidgetScheme: noop }
+      '../widgets/protocol': { registerWidgetScheme: noop, initWidgetProtocol: noop }
     }
     const load = Module._load
     t.mock.method(Module, '_load', function (id, ...args) {
       return mocks[id] || load.call(this, id, ...args)
     })
-    await require('../../app/lib/create-app').createApp()
+    const entry = require.resolve('../../app/lib/create-app')
+    t.after(() => { delete require.cache[entry] })
+    return { app, opened, forwarded, windows, rememberOpenWindows, createApp: require(entry).createApp }
+  }
+
+  it('propagates first-window failures to the application startup error handler', async t => {
+    const { createApp } = mockStartup(t, () => { throw new Error('window creation failed') })
+    await assert.rejects(createApp(), /window creation failed/)
+  })
+
+  it('dispatches parsed and legacy second-instance events with the sender cwd', async t => {
+    const { app, opened, forwarded, windows, rememberOpenWindows, createApp } = mockStartup(t)
+    await createApp()
     const cwd = path.resolve('second-launch')
     const emit = (argv, data) => app.emit('second-instance', {}, ['electerm', ...argv], cwd, data)
+    emit(['--new-window', 'user@new.example'])
+    assert.deepEqual(windows, [{ slot: 0 }, {
+      launch: { cwd, options: { newWindow: true }, argv: ['user@new.example'], vvFile: null }
+    }])
     const progs = { argv: ['user@example.org'], options: { title: 'label.vv' }, vvFile: null }
     emit(['--title', 'label.vv', 'user@example.org'], { progs })
     emit(['console.vv'], { progs: { vvFile: path.join(cwd, 'parsed.vv') } })
@@ -82,6 +102,13 @@ describe('second instance .vv dispatch', () => {
     emit(['--title=label.vv', 'user@example.org'])
     emit(['ssh://user@example.org'])
     emit(['--mcp'])
+    assert.equal(windows.length, 2, 'the old multi-instance preference must not open extra windows')
+    // The restore preference can be queued behind another profile write
+    // when the user quits. Capture both windows before they are destroyed.
+    app.emit('before-quit', { defaultPrevented: true })
+    assert.equal(rememberOpenWindows.mock.callCount(), 0)
+    app.emit('before-quit', { defaultPrevented: false })
+    assert.equal(rememberOpenWindows.mock.callCount(), 1)
     assert.deepEqual(opened, [path.join(cwd, 'parsed.vv'), path.join(cwd, 'console.vv')])
     assert.deepEqual(forwarded, [{ ...progs, cwd }, { ...progs, cwd }, { cwd, argv: ['ssh://user@example.org'], options: {}, vvFile: null }])
 
@@ -91,9 +118,9 @@ describe('second instance .vv dispatch', () => {
     const prev = global.window
     global.window = { et: {}, pre: { isWin: process.platform === 'win32', resolve: path.resolve } }
     t.after(() => { global.window = prev })
-    const { cliSshAuthFields } = await import('../../client/common/ssh-auth-fields.js')
-    const { resolveLaunchFile } = await import('../../client/common/resolve.js')
-    const { parseQuickConnect } = await import('../../client/common/parse-quick-connect.js')
+    const { cliSshAuthFields } = await import('../../client/common/ssh-auth-fields.ts')
+    const { resolveLaunchFile } = await import('../../client/common/resolve.ts')
+    const { parseQuickConnect } = await import('../../client/common/parse-quick-connect.ts')
     const files = ({ options, cwd }) => ({
       batchOp: resolveLaunchFile(options.batchOp, cwd),
       privateKeyPath: cliSshAuthFields({}, options.privateKeyPath, cwd).privateKeyPath,
@@ -149,7 +176,7 @@ describe('second instance .vv dispatch', () => {
     assert.deepEqual(opened.slice(-2), [path.join(cwd, 'untitled.vv'), path.join(cwd, 'first.vv')])
     emit(['-i', '   '])
     assert.equal(files(forwarded.at(-1)).privateKeyPath, '')
-    const { createWindowsCdCommand } = await import('../../client/components/terminal/ssh-reload-state.js')
+    const { createWindowsCdCommand } = await import('../../client/components/terminal/ssh-reload-state.ts')
     emit(['--tp', 'local', '--init-folder', '/home/alice'])
     assert.equal(createWindowsCdCommand(forwarded.at(-1).options.initFolder, 'wsl.exe'), "cd -- '/home/alice'")
     if (process.platform !== 'win32') {

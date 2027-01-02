@@ -4,12 +4,19 @@ const assert = require('node:assert/strict')
 let getRootBookmarkGroups
 let mapBookmarkGroupTree
 let findBookmarkGroupParent
+let getGroupBookmarkIds
+let buildVisibleTreeRows
+let getRowKey
 
 before(async () => {
-  const mod = await import('../../client/common/bookmark-group-tree.js')
+  const mod = await import('../../client/common/bookmark-group-tree.ts')
   getRootBookmarkGroups = mod.getRootBookmarkGroups
   mapBookmarkGroupTree = mod.mapBookmarkGroupTree
   findBookmarkGroupParent = mod.findBookmarkGroupParent
+  getGroupBookmarkIds = mod.getGroupBookmarkIds
+  const rows = await import('../../client/components/tree-list/tree-list-rows.ts')
+  buildVisibleTreeRows = rows.buildVisibleTreeRows
+  getRowKey = rows.getRowKey
 })
 
 // a group as it arrives from an import: `level` is simply absent
@@ -183,6 +190,171 @@ describe('mapBookmarkGroupTree', () => {
 
   test('accepts no arguments', () => {
     assert.deepStrictEqual(mapBookmarkGroupTree(), [])
+  })
+})
+
+describe('getGroupBookmarkIds', () => {
+  test('collects bookmarks from every nesting level', () => {
+    const groups = [
+      group('A', { bookmarkIds: ['a'], bookmarkGroupIds: ['B', 'D'] }),
+      group('B', { bookmarkIds: ['b'], bookmarkGroupIds: ['C'] }),
+      group('C', { bookmarkIds: ['c'] }),
+      group('D', { bookmarkIds: ['d'] }),
+      group('other', { bookmarkIds: ['x'] })
+    ]
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[0]), ['a', 'b', 'c', 'd'])
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[1]), ['b', 'c'])
+  })
+
+  test('visits each group of a cycle once and skips missing groups', () => {
+    const groups = [
+      group('A', { bookmarkIds: ['a'], bookmarkGroupIds: ['B', 'ghost'] }),
+      group('B', { bookmarkIds: ['b'], bookmarkGroupIds: ['A'] })
+    ]
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[0]), ['a', 'b'])
+  })
+
+  test('a back edge cannot open the selected group’s ancestor or its siblings', () => {
+    const groups = [
+      group('A', { bookmarkIds: ['a'], bookmarkGroupIds: ['B', 'D'] }),
+      group('B', { bookmarkIds: ['b'], bookmarkGroupIds: ['C'] }),
+      group('C', { bookmarkIds: ['c'], bookmarkGroupIds: ['A'] }),
+      group('D', { bookmarkIds: ['d'] })
+    ]
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[1]), ['b', 'c'])
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[2]), ['c'])
+  })
+
+  test('opens a shared bookmark once at its first position in the selected subtree', () => {
+    const groups = [
+      group('A', { bookmarkIds: ['x', 'a'], bookmarkGroupIds: ['B', 'D'] }),
+      group('B', { bookmarkIds: ['b', 'b'], bookmarkGroupIds: ['C'] }),
+      group('C', { bookmarkIds: ['x', 'c'] }),
+      group('D', { bookmarkIds: ['c', 'd'] })
+    ]
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[0]), ['x', 'a', 'b', 'c', 'd'])
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[1]), ['b', 'x', 'c'])
+  })
+
+  test('a shared child belongs to the first parent in tree order', () => {
+    const groups = [
+      group('A', { bookmarkGroupIds: ['X'] }),
+      group('B', { bookmarkIds: ['b'], bookmarkGroupIds: ['X'] }),
+      group('X', { bookmarkIds: ['x'] })
+    ]
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[0]), ['x'])
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[1]), ['b'])
+  })
+
+  test('respects the sidebar default root when an import references it', () => {
+    const groups = [
+      group('default', { bookmarkIds: ['d'] }),
+      group('A', { bookmarkIds: ['a'], bookmarkGroupIds: ['default'] })
+    ]
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[1], ['default']), ['a'])
+    assert.deepStrictEqual(getGroupBookmarkIds([...groups].reverse(), groups[1], ['default']), ['a'])
+  })
+
+  test('accepts a group without a bookmark list', () => {
+    const groups = [{ id: 'A', bookmarkGroupIds: ['B'] }, group('B', { bookmarkIds: ['b'] })]
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[0]), ['b'])
+  })
+})
+
+describe('sidebar group placement and Open all', () => {
+  test('a missing group table has no rows, including during search', () => {
+    for (const bookmarkGroups of [null, undefined]) {
+      const result = buildVisibleTreeRows({
+        bookmarkGroups,
+        bookmarksMap: new Map(),
+        getBookmarkTitle: item => item.title,
+        keyword: 'server'
+      })
+      assert.deepEqual(result, { rows: [], matchedRowKeys: [] })
+    }
+  })
+
+  // Two entrances into the same cycle. Collapsing A must not make Y the
+  // parent of X and turn Z into a sibling of X.
+  const groups = [
+    group('A', { bookmarkGroupIds: ['X'] }),
+    group('B', { bookmarkIds: ['b'], bookmarkGroupIds: ['Y'] }),
+    group('X', { bookmarkIds: ['x'], bookmarkGroupIds: ['Y'] }),
+    group('Y', { bookmarkIds: ['y'], bookmarkGroupIds: ['X', 'Z'] }),
+    group('Z', { bookmarkIds: ['z'] })
+  ]
+  const visible = (expandedKeys, keyword) => buildVisibleTreeRows({
+    bookmarkGroups: groups,
+    defaultBookmarkGroupId: 'default',
+    bookmarksMap: new Map(['x', 'y', 'z', 'b'].map(id => [id, { id, title: id }])),
+    getBookmarkTitle: item => item.title,
+    expandedKeys,
+    keyword
+  })
+
+  test('collapsed branches keep their children even with a second parent', () => {
+    const expanded = ['B', 'X', 'Y', 'Z']
+    const collapsed = visible(expanded)
+    assert.deepStrictEqual(collapsed.rows.map(r => r.item.id), ['A', 'B', 'b'])
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[1]), ['b'])
+
+    const { rows } = visible(['A', ...expanded])
+    assert.deepStrictEqual(rows.filter(r => r.isGroup).map(r => r.item.id), ['A', 'X', 'Y', 'Z', 'B'])
+    assert.deepStrictEqual(rows.find(r => r.item.id === 'Z').path, ['A', 'X', 'Y'])
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[2]), ['x', 'y', 'z'])
+    assert.deepStrictEqual(getGroupBookmarkIds(groups, groups[3]), ['y', 'z'])
+  })
+
+  test('search reveals only the owning path to a match', () => {
+    const { rows, matchedRowKeys } = visible([], 'z')
+    assert.deepStrictEqual(rows.map(r => r.item.id), ['A', 'X', 'Y', 'Z', 'z'])
+    assert.deepStrictEqual(matchedRowKeys, ['bookmark:z'])
+  })
+
+  test('keyboard navigation and virtual rows distinguish numeric IDs from matching text', () => {
+    const hosts = ['numeric.example', 'text.example']
+    const ids = [42, '42']
+    const { rows, matchedRowKeys } = buildVisibleTreeRows({
+      bookmarkGroups: ids.map(id => group(id, { bookmarkIds: [id] })),
+      bookmarksMap: new Map(ids.map((id, i) => [id, { id, host: hosts[i] }])),
+      getBookmarkTitle: item => item.host,
+      keyword: 'example'
+    })
+    const selected = key => rows.find(row => row.key === key).item
+    assert.deepStrictEqual(matchedRowKeys.map(key => selected(key).host), hosts)
+    assert.deepStrictEqual(ids.map(id => selected(getRowKey(id, true)).id), ids)
+    assert.deepStrictEqual(matchedRowKeys, ids.map(id => getRowKey(id, false)))
+    assert.equal(new Set(rows.map(row => row.key)).size, 4)
+    assert.equal(getRowKey('42', true), 'group:42')
+    assert.equal(getRowKey('42', false), 'bookmark:42')
+  })
+
+  test('only a parent with placed children or bookmarks has an expander', () => {
+    const { rows } = buildVisibleTreeRows({
+      bookmarkGroups: [
+        group('A', { bookmarkGroupIds: ['X'] }),
+        group('B', { bookmarkGroupIds: ['X'] }),
+        group('X'),
+        group('C', { bookmarkIds: ['c'] })
+      ],
+      defaultBookmarkGroupId: 'default'
+    })
+    assert.deepStrictEqual(rows.map(r => [r.item.id, r.hasChildren]), [
+      ['A', true], ['B', false], ['C', true]
+    ])
+  })
+
+  test('a deep collapsed import does not block the sidebar or Open all', () => {
+    const chain = Array.from({ length: 10000 }, (_, i) => group('g' + i, {
+      bookmarkGroupIds: i ? ['g' + (i - 1)] : [],
+      bookmarkIds: i ? [] : ['deep']
+    }))
+    const other = group('other', { bookmarkIds: ['x'] })
+    const bookmarkGroups = [other, ...chain]
+    const { rows } = buildVisibleTreeRows({ bookmarkGroups, defaultBookmarkGroupId: 'default' })
+    assert.deepStrictEqual(rows.map(r => r.item.id), ['other', 'g9999'])
+    assert.deepStrictEqual(getGroupBookmarkIds(bookmarkGroups, other), ['x'])
+    assert.deepStrictEqual(getGroupBookmarkIds(bookmarkGroups, chain.at(-1)), ['deep'])
   })
 })
 

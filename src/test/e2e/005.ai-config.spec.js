@@ -211,6 +211,50 @@ describe('AI Config and Suggestions', function () {
     }
   })
 
+  it('reports the native JSON backup location only after a successful save', async () => {
+    await client.evaluate(() => {
+      window.et.isWebApp = true
+      window.et.saveTextNative = async () => 'unexpected text save'
+      window.et.saveBlobNative = async (filename, blob) => {
+        window.nativeBackup = { filename, type: blob.type, data: JSON.parse(await blob.text()) }
+        return '/private/container/Documents/' + filename
+      }
+    })
+    const startExport = () => window.store.handleExportAllData()
+    const notice = client.locator('.notification.success').filter({ hasText: e('saved') })
+    await answerTransfer(client, startExport, 'cancel')
+    expect(await client.evaluate(() => window.nativeBackup)).toBeUndefined()
+    await expect(notice).toHaveCount(0)
+
+    await answerTransfer(client, startExport, 'export')
+    const backup = await client.evaluate(() => window.nativeBackup)
+    expect(backup.filename).toMatch(/-electerm-all-data\.json$/)
+    expect(backup.type).toBe('application/json')
+    expect(backup.data.bookmarks).toEqual(expect.any(Array))
+    await expect(notice.locator('.notification-description')).toHaveText('Documents/' + backup.filename)
+  })
+
+  it('keeps the folder fallback and supports text-only mobile bridges', async () => {
+    await electronApp.evaluate(({ dialog }, directory) => {
+      dialog.showOpenDialogSync = () => [directory]
+    }, dataDir)
+    await client.evaluate(() => {
+      window.et.isWebApp = true
+      window.et.saveTextNative = async () => { throw new Error('save unavailable') }
+    })
+    const startExport = () => window.store.handleExportAllData()
+    const notice = client.locator('.notification.success').filter({ hasText: e('saved') })
+    await answerTransfer(client, startExport, 'export')
+    expect(readdirSync(dataDir).filter(name => name.endsWith('-electerm-all-data.json'))).toHaveLength(1)
+    await expect(notice).toHaveCount(0)
+
+    await client.evaluate(() => {
+      window.et.saveTextNative = async filename => 'Download/' + filename
+    })
+    await answerTransfer(client, startExport, 'export')
+    await expect(notice.locator('.notification-description')).toHaveText(/^Download\/.*-electerm-all-data\.json$/)
+  })
+
   it('cancels a plaintext backup or exports and restores complete credentials after confirmation', async function () {
     const expected = await client.evaluate(() => {
       const { store } = window
@@ -334,6 +378,61 @@ describe('AI Config and Suggestions', function () {
         return window.store.aiConfigs
       })
       expect(downloaded).toEqual([account])
+    } finally {
+      await webdav.close()
+    }
+  })
+
+  it('clears comparison on provider changes and reports invalid remote collections safely', async () => {
+    const webdav = await startWebdav()
+    try {
+      const status = { lastSyncTime: Date.now(), electermVersion: '1.0' }
+      webdav.files.set('/electerm/aiConfigs.json', '[{"id":"remote"}]')
+      await client.evaluate(({ webdavServerUrl, status }) => {
+        const { store } = window
+        store.setConfig({ dataSyncSelected: 'all', syncSetting: { webdavServerUrl } })
+        store.setItems('quickCommands', [{ id: 'only-local', name: 'local', command: 'pwd' }])
+        store.syncServerStatus.webdav = status
+        store.syncServerStatus.custom = { ...status }
+        store.syncType = 'webdav'
+        store.openSettingSync()
+      }, { webdavServerUrl: webdav.url, status })
+      const compare = client.locator('.setting-wrap').getByText(e('compare'), { exact: true })
+      const suggestion = client.locator('.sync-suggest-action')
+      await compare.click()
+      const diff = client.locator('.sync-diff-text')
+      await expect(diff).toContainText(`${e('remote')}: ? ${e('triggers')}`)
+      await expect(diff).not.toContainText(e('error'))
+      await expect(suggestion).toHaveCount(0)
+      // A transfer applies to every selected table. Narrow the selection
+      // to the complete collection before expecting a direction.
+      await client.evaluate(() => window.store.setConfig({ dataSyncSelected: 'aiConfigs' }))
+      await expect(diff).toHaveCount(0)
+      await compare.click()
+      await expect(suggestion).toContainText(e('download'))
+      const changeFolder = webdavServerUrl => window.store.updateSyncSetting({ webdavServerUrl })
+      await client.evaluate(changeFolder, webdav.url + '/other')
+      await expect(suggestion).toHaveCount(0)
+      await client.evaluate(changeFolder, webdav.url)
+      await compare.click()
+      await expect(suggestion).toHaveCount(1)
+      await client.evaluate(() => { window.store.syncType = 'custom' })
+      await expect(suggestion).toHaveCount(0)
+      await client.evaluate(() => { window.store.syncType = 'webdav' })
+      webdav.files.set('/electerm/aiConfigs.json', '[{"id":"private"},{"_id":"private"}]')
+      await compare.click()
+      const error = client.locator('.sync-diff-text[role=alert]')
+      await expect(error).toContainText(e('error'))
+      await expect(error).not.toContainText('private')
+      webdav.files.clear()
+      await compare.locator('..').locator('.anticon-reload').click()
+      await expect(error).toHaveCount(0)
+      await compare.click()
+      await expect(error).toContainText(e('error'))
+      await expect(suggestion).toHaveCount(0)
+      await client.evaluate(() => window.store.setConfig({ dataSyncSelected: 'settings' }))
+      await expect(error).toHaveCount(0)
+      await expect(compare).toHaveCount(0)
     } finally {
       await webdav.close()
     }

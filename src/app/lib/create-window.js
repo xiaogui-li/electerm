@@ -9,8 +9,7 @@ const {
 const defaults = require('../common/default-setting')
 const {
   getWindowSize,
-  trackWindowsWindowState,
-  setWindowPos,
+  trackWindowPlacement,
   repairFullScreenGeometry
 } = require('./window-control')
 const {
@@ -24,6 +23,13 @@ const { disableShortCuts } = require('./key-bind')
 const _ = require('./lodash.js')
 const getPort = require('./get-port')
 const globalState = require('./glob-state')
+const {
+  getFocusedWindow,
+  getWindowState,
+  registerWindow,
+  removeWindow,
+  setFocusedWindow
+} = require('./window-manager')
 const webviewHandler = require('./webview-handler')
 const { installNavGuard } = require('./nav-guard')
 const { getTitleBarOptions } = require('./title-bar')
@@ -43,10 +49,30 @@ function safeSend (win, channel, data) {
   }
 }
 
-exports.createWindow = async function (userConfig) {
-  globalState.set('closeAction', 'closeApp')
+function backendFailed (err) {
+  if (globalState.get('quitting')) return
+  // Report both preparation errors and failures to bind a reserved port.
+  console.error('init app server failed:', err)
+  try {
+    dialog.showErrorBox(
+      'electerm',
+      `electerm could not start its local backend service.\n\n${err?.message || err}\n\n` +
+      'This is usually a port problem. On Windows a port can be reserved by ' +
+      'Hyper-V/WSL2/Docker Desktop, and security software can block it too.\n\n' +
+      'Try starting electerm with another port, e.g.\n' +
+      'electerm.exe -sp 40975'
+    )
+  } catch (_) {}
+  app.quit()
+}
+
+exports.createWindow = async function (userConfig, { initialTab = null, bounds: requestedBounds, slot, launch, restore } = {}) {
+  const previousWindow = getFocusedWindow()
+  const previous = previousWindow?.getNormalBounds()
   const [{ maximized, ...bounds }, startupTheme] = await Promise.all([
-    getWindowSize(),
+    requestedBounds || (previous && slot === undefined
+      ? { ...previous, x: previous.x + 24, y: previous.y + 24 }
+      : getWindowSize(slot)),
     getStartupTheme(userConfig.theme)
   ])
   const { useSystemTitleBar = defaults.useSystemTitleBar } = userConfig
@@ -55,6 +81,13 @@ exports.createWindow = async function (userConfig) {
   // regardless of the setting; useSystemTitleBar only decides the macOS/Linux
   // chrome.
   globalState.set('systemTitleBar', isWin || !!useSystemTitleBar)
+  let server
+  try {
+    server = await initAppServer(userConfig)
+  } catch (err) {
+    return backendFailed(err)
+  }
+  if (globalState.get('quitting')) return
   const win = new BrowserWindow({
     ...bounds,
     // Correct Windows frame/DPI rounding before the first visible rectangle.
@@ -81,6 +114,7 @@ exports.createWindow = async function (userConfig) {
     },
     icon: iconPath
   })
+  registerWindow(win, { initialTab, secondary: !!previousWindow, slot, launch, restore })
   // Safety net: verify the window is actually visible on a connected
   // display and move it to the primary display if not.
   if (isWin) applyWindowsWindowBounds(win, bounds)
@@ -89,7 +123,14 @@ exports.createWindow = async function (userConfig) {
     // maximize() also shows a hidden window. Don't show the normal size first.
     if (maximized) win.maximize()
     else win.show()
-    trackWindowsWindowState(win, screen)
+  }
+  trackWindowPlacement(win, screen)
+  win.on('close', e => onClose(e, win))
+  win.on('closed', () => removeWindow(win))
+  // Only windows opened at startup receive an explicit slot. Minimize each
+  // of those once, even if a later window has already taken focus.
+  if (slot !== undefined && process.argv.includes('--autohide')) {
+    win.once('ready-to-show', () => win.minimize())
   }
   // hides the traffic lights
   if (isMac) {
@@ -107,31 +148,14 @@ exports.createWindow = async function (userConfig) {
 
   webviewHandler.init(win)
 
-  globalState.set('win', win)
   globalState.set('startupTheme', startupTheme)
 
-  // A backend that cannot bind its port used to leave this await pending
-  // forever: window created, nothing in it, no message, app just sits there.
-  // Say it out loud instead. The usual cause on Windows is the port landing in
-  // a reserved/excluded range (Hyper-V, WinNAT, WSL2, Docker Desktop) or being
-  // blocked by security software -- hence the -sp hint.
   try {
-    await initAppServer()
+    await server.ready
   } catch (err) {
-    console.error('init app server failed:', err)
-    try {
-      dialog.showErrorBox(
-        'electerm',
-        `electerm could not start its local backend service.\n\n${err?.message || err}\n\n` +
-        'This is usually a port problem. On Windows a port can be reserved by ' +
-        'Hyper-V/WSL2/Docker Desktop, and security software can block it too.\n\n' +
-        'Try starting electerm with another port, e.g.\n' +
-        'electerm.exe -sp 40975'
-      )
-    } catch (_) {}
-    app.quit()
-    return
+    return backendFailed(err)
   }
+  if (win.isDestroyed() || globalState.get('quitting')) return
   initIpc()
   const port = isDev
     ? process.env.devPort || 5570
@@ -179,17 +203,14 @@ exports.createWindow = async function (userConfig) {
       ))
     } else {
       win.on('resize', _.debounce(() => {
-        if (!win.isMaximized()) {
-          globalState.set('oldRectangle', win.getBounds())
+        if (!win.isDestroyed() && !win.isMaximized()) {
+          getWindowState(win).oldRectangle = win.getBounds()
         }
       }, 200))
-      win.on('move', _.debounce(() => {
-        const { x, y } = win.getBounds()
-        setWindowPos({ x, y })
-      }, 100))
     }
 
     win.on('focus', () => {
+      setFocusedWindow(win)
       safeSend(win, 'focused', null)
     })
     win.on('blur', () => {
@@ -202,7 +223,7 @@ exports.createWindow = async function (userConfig) {
     // frame was repaired, the resize event recovers the renderer with its
     // normal logic.
     if (isMac) {
-      const repairGeometry = () => repairFullScreenGeometry()
+      const repairGeometry = () => repairFullScreenGeometry(win)
       win.on('focus', () => {
         if (win.isFullScreen()) {
           setTimeout(repairGeometry, 300)
@@ -218,5 +239,5 @@ exports.createWindow = async function (userConfig) {
     }
     disableShortCuts(win)
   })
-  win.on('close', onClose)
+  return win
 }

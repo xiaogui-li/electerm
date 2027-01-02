@@ -12,10 +12,10 @@ global.MouseEvent = global.MouseEvent || class {
 }
 
 const loadMixin = async () => {
-  const { touchMixin } = await import('../../client/components/terminal/mixins/term-touch.js')
+  const { touchMixin } = await import('../../client/components/terminal/mixins/term-touch.ts')
   // onSelectTextMode() reads the buffer through getSelectableBufferText(),
   // which lives in term-content.js — also import-free, so it loads here too
-  const { contentMixin } = await import('../../client/components/terminal/mixins/term-content.js')
+  const { contentMixin } = await import('../../client/components/terminal/mixins/term-content.ts')
   return { ...contentMixin, ...touchMixin }
 }
 
@@ -59,8 +59,7 @@ function makeTerm (over = {}) {
   }
 }
 
-// Mirrors applyMixins (see mixins/index.js), plus the per-instance fields that
-// terminal.jsx owns.
+// Supply the per-instance fields and callbacks normally provided by Term.
 async function makeCtx (over = {}) {
   const mixin = await loadMixin()
   const ctx = {
@@ -108,7 +107,7 @@ async function makeCtx (over = {}) {
 // on, plus a requestAnimationFrame that runs its frame synchronously so a
 // coalesced drag update is observable without waiting on a real frame.
 const setTouchDevice = (isTouchDevice) => {
-  global.window = global.window || {}
+  global.window = new EventTarget()
   global.window.store = { isTouchDevice }
   global.window.requestAnimationFrame = (fn) => {
     fn()
@@ -144,13 +143,26 @@ describe('term-touch: store.isTouchDevice gate', () => {
     clearTimeout(ctx.longPressTimer)
   })
 
-  test('a second finger aborts the gesture so xterm keeps pinch/scroll', async () => {
+  test('a second finger leaves pinch zoom and scrolling to their handlers', async () => {
     setTouchDevice(true)
     const ctx = await makeCtx()
     ctx.onTouchStart(touch(10, 20))
     ctx.onTouchStart({ touches: [{}, {}], currentTarget: {} })
     assert.equal(ctx.touchStartPos, null)
     assert.equal(ctx.longPressTimer, null)
+  })
+
+  test('a pinch starting in the terminal and ending elsewhere cannot paste or tap', async t => {
+    setTouchDevice(true)
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const ctx = await makeCtx({ props: { config: { rightClickBehavior: 'paste' } } })
+    ctx.onPaste = () => assert.fail('pinch pasted into the terminal')
+    ctx.onTouchStart(touch(250, 30))
+    // The second finger lands on the sidebar, outside the terminal's React tree.
+    window.dispatchEvent(Object.assign(new Event('touchstart'), { touches: [{}, {}] }))
+    t.mock.timers.tick(ctx.longPressThreshold + 1)
+    ctx.onTouchEnd(touch(280, 30))
+    assert.equal(ctx.tapCount, 0)
   })
 
   test('no handler does anything without a gesture in flight', async () => {
@@ -205,7 +217,7 @@ describe('term-touch: word selection', () => {
   // Use the published xterm buffer and word lookup. Only the DOM geometry and
   // selection calls are mocked so these tests run without opening a browser.
   async function wordContext (t, text, options = {}) {
-    const { default: defaults } = await import('../../client/common/default-setting.js')
+    const { default: defaults } = await import('../../client/common/default-setting.ts')
     const terminal = new Terminal({ cols: 80, rows: 24, wordSeparator: defaults.terminalWordSeparator, ...options })
     t.after(() => terminal.dispose())
     await new Promise(resolve => terminal.write(text, resolve))

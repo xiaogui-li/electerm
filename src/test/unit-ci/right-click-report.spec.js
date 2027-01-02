@@ -1,7 +1,7 @@
 const { describe, test } = require('node:test')
 const assert = require('node:assert/strict')
 
-const load = () => import('../../client/components/terminal/right-click-report.js')
+const load = () => import('../../client/components/terminal/right-click-report.ts')
 
 // A terminal whose program has asked for mouse reports (vim `set mouse=a`,
 // tmux `set -g mouse on`) - the only state the guard has an opinion about.
@@ -9,6 +9,15 @@ const tracked = (over = {}) => ({
   config: { rightClickBehavior: 'context', mouseEventsRequireAlt: false },
   mouseTrackingActive: true,
   ...over
+})
+
+test('the current right click setting takes precedence over the legacy paste flag', async () => {
+  const { getRightClickBehavior, shouldOpenContextMenu } = await import('../../client/common/right-click-behavior.ts')
+  const legacy = { pasteWhenContextMenu: true }
+  assert.equal(shouldOpenContextMenu(), true)
+  assert.equal(shouldOpenContextMenu({ ...legacy, rightClickBehavior: 'context' }), true)
+  assert.equal(getRightClickBehavior({ ...legacy, rightClickBehavior: 'passthrough' }), 'passthrough')
+  assert.equal(getRightClickBehavior({ ...legacy, rightClickBehavior: 'invalid' }), 'paste')
 })
 
 describe('terminal right click report guard', () => {

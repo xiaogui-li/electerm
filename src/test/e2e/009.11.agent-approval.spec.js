@@ -206,16 +206,17 @@ test.describe('Agent tool approvals', () => {
     )).toEqual([['default', [], ['child']], ['child', [], []], ['other', ['keep'], []]])
   })
 
-  test('rejects deletion of imported bookmarks without consistent storage IDs', async () => {
-    await client.evaluate(() => window.store.importAll({
-      fileContent: JSON.stringify({
-        bookmarks: [
-          { id: 'valid', type: 'rdp', host: 'valid' },
-          { type: 'rdp', host: 'missing-id' },
-          { id: 'display', _id: 'stored', type: 'vnc', host: 'conflict' }
-        ]
-      })
-    }))
+  test('rejects deletion of bookmarks without consistent storage IDs', async () => {
+    await client.evaluate(() => {
+      // Imports now reject inconsistent IDs up front. Exercise the agent's
+      // own check against an invalid in-memory list without persisting it.
+      window.watchbookmarks.stop()
+      window.store.setBookmarks([
+        { id: 'valid', type: 'rdp', host: 'valid' },
+        { type: 'rdp', host: 'missing-id' },
+        { id: 'display', _id: 'stored', type: 'vnc', host: 'conflict' }
+      ])
+    })
     for (const type of ['rdp', 'vnc']) {
       await requestTool('delete_bookmarks', { type })
       await expectDispatched([])
@@ -832,6 +833,21 @@ test.describe('Agent tool approvals', () => {
     await openAISettings()
     const notify = client.getByRole('switch', { name: zh.agentCompletionNotification, exact: true })
     const sound = client.getByRole('switch', { name: zh.agentNotificationSound, exact: true })
+    const opened = await client.evaluateHandle(() => {
+      const urls = []
+      window.pre.openExternal = url => urls.push(url)
+      return urls
+    })
+    const help = 'https://github.com/electerm/electerm/wiki/Terminal-bell-and-notifications'
+    const link = client.getByRole('tooltip').locator(`a[href="${help}"]`)
+    for (const control of [notify, sound]) {
+      const row = client.locator('.preferences-row').filter({ has: control })
+      await row.getByRole('img', { name: 'question-circle' }).hover()
+      await link.click()
+      await control.hover()
+      await expect(link).toBeHidden()
+    }
+    expect(await opened.jsonValue()).toEqual([help, help])
     await expect(notify).toBeChecked()
     await expect(sound).toBeChecked()
     await sound.click()

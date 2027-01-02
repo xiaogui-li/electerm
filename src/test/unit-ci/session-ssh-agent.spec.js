@@ -97,6 +97,12 @@ function generateKey ({ dir, name, type = 'ed25519', passphrase = '', bits }) {
   }
 }
 
+// ssh-config-loader 1.x embedded a single key without identityFiles or
+// identitiesOnly. Keep that saved format independent of the installed loader.
+function legacyInlineBookmark (privateKey) {
+  return { type: 'ssh', authType: 'privateKey', privateKey }
+}
+
 /**
  * Start ssh-agent on a unique socket and load the given key into it.
  * Returns { env, kill }.
@@ -745,6 +751,58 @@ describe('SSH agent auth', () => {
     assert.equal(bookmarks[2].identitiesOnly, false)
   })
 
+  test('import expands escaped host and agent socket tokens only once', async () => {
+    const configPath = path.join(tmpDir, 'escaped-tokens')
+    fs.writeFileSync(configPath, [
+      'Host app', '  HostName fe80::1%%host0', '  IdentityAgent /tmp/%n-%%p-%p'
+    ].join('\n'))
+    const [bookmark] = await require('../../app/lib/ssh-config')({ configPath, includeDefaultPaths: false })
+    assert.equal(bookmark.host, 'fe80::1%host0')
+    assert.equal(bookmark.sshAgent, '/tmp/app-%p-22')
+  })
+
+  test('import keeps agent authentication separate from forwarding on each hop', async () => {
+    const configPath = path.join(tmpDir, 'agent-forwarding')
+    fs.writeFileSync(configPath, [
+      'Host app', '  ProxyJump relay', '  IdentityAgent $SSH_AUTH_SOCK',
+      'Match exec "true" originalhost app', '  ForwardAgent no',
+      'Host relay', '  IdentityAgent /tmp/relay.sock', '  ForwardAgent /tmp/relay.sock',
+      'Host *', '  ForwardAgent yes'
+    ].join('\n'))
+    const [bookmark] = await require('../../app/lib/ssh-config')({ configPath, includeDefaultPaths: false })
+    const [hop] = bookmark.connectionHoppings
+    assert.equal(bookmark.sshAgent, '$SSH_AUTH_SOCK')
+    assert.equal(hop.sshAgent, '/tmp/relay.sock')
+    for (const endpoint of [bookmark, hop]) {
+      assert.equal(endpoint.useSshAgent, true)
+      assert.notEqual(endpoint.agentForward, true)
+    }
+  })
+
+  test('imports certificate snapshots without restoring disabled identities or forwarding the agent', async () => {
+    const configPath = path.join(tmpDir, 'certificate-snapshots')
+    for (const alias of ['target', 'relay']) {
+      fs.writeFileSync(path.join(os.homedir(), alias + '.pub'), alias + ' first\n')
+      fs.writeFileSync(path.join(os.homedir(), alias + '-2.pub'), alias + ' second\n')
+    }
+    fs.writeFileSync(configPath, [
+      'Host target', '  ProxyJump relay', 'Host relay', '  IdentityAgent none',
+      'Host *', '  IdentityFile none', '  ForwardAgent yes',
+      '  CertificateFile ~/%n.pub', '  CertificateFile ~\\%n-2.pub'
+    ].join('\n'))
+    const [target] = await require('../../app/lib/ssh-config')({ configPath, includeDefaultPaths: false })
+    const [relay] = target.connectionHoppings
+    assert.equal(target.useSshAgent, true)
+    assert.equal(relay.useSshAgent, false)
+    for (const endpoint of [target, relay]) {
+      assert.deepEqual(endpoint.identityFiles, [])
+      assert.equal(endpoint.agentForward, undefined)
+      assert.equal(endpoint.certificate, endpoint.host + ' first\n' + endpoint.host + ' second')
+      assert.equal(endpoint.certificateFiles, undefined)
+      assert.equal(endpoint.certificatePath, undefined)
+    }
+  })
+
   test('Match host and originalhost ignore case, while tagged matches the configured tag', async () => {
     const configPath = path.join(tmpDir, 'match-config')
     fs.writeFileSync(configPath, [
@@ -829,18 +887,44 @@ describe('SSH agent auth', () => {
     fs.writeFileSync(configPath, ['Include ' + include, 'Host *', '  LocalForward 6743 localhost:23'].join('\n'))
     fs.writeFileSync(include, [
       'Host target relay', '  HostName 127.0.0.1', '  ServerAliveInterval 97', '  ServerAliveCountMax 8',
-      '  LocalForward 6742 localhost:22', '  RemoteForward [::1]:4400 localhost:44', '  DynamicForward 1080'
+      '  LocalForward 6742 localhost:22', '  RemoteForward [::1]:4400 localhost:44', '  DynamicForward 1080',
+      '  RemoteForward 9000 localhost:3000'
     ].join('\n'))
     const bookmarks = await require('../../app/lib/ssh-config')({ configPath, includeDefaultPaths: false })
     assert.deepEqual(bookmarks.map(b => b.title), ['target', 'relay'])
     for (const bookmark of bookmarks) {
       assert.equal(bookmark.keepaliveInterval, 97000)
       assert.equal(bookmark.keepaliveCountMax, 8)
-      assert.deepEqual(bookmark.sshTunnels.map(t => [t.sshTunnel, t.sshTunnelLocalHost, t.sshTunnelLocalPort, t.sshTunnelRemotePort]), [
-        ['forwardLocalToRemote', '127.0.0.1', 6742, 22], ['forwardLocalToRemote', '127.0.0.1', 6743, 23],
-        ['forwardRemoteToLocal', '::1', 4400, 44], ['dynamicForward', '127.0.0.1', 1080, undefined]
+      // [type, local host, local port, remote host, remote port]
+      assert.deepEqual(bookmark.sshTunnels.map(t => [t.sshTunnel, t.sshTunnelLocalHost, t.sshTunnelLocalPort, t.sshTunnelRemoteHost, t.sshTunnelRemotePort]), [
+        ['forwardLocalToRemote', '127.0.0.1', 6742, 'localhost', 22], ['forwardLocalToRemote', '127.0.0.1', 6743, 'localhost', 23],
+        // RemoteForward: the server listens (remote) and this machine is the target (local)
+        ['forwardRemoteToLocal', 'localhost', 44, '::1', 4400], ['forwardRemoteToLocal', 'localhost', 3000, '127.0.0.1', 9000],
+        ['dynamicForward', '127.0.0.1', 1080, undefined, undefined]
       ])
     }
+  })
+
+  test('imports a RemoteForward without a target as a SOCKS proxy on the server', async () => {
+    const configPath = path.join(tmpDir, 'reverse-socks')
+    fs.writeFileSync(configPath, [
+      'Host open', '  RemoteForward 9000', '  RemoteForward [::1]:9001', '  RemoteForward 9002 localhost:3000',
+      '  RemoteForward 0', '  RemoteForward /tmp/remote.sock',
+      'Host any', '  RemoteForward 9000 # comment', '  PermitRemoteOpen any',
+      'Host limited', '  RemoteForward 9000', '  PermitRemoteOpen intranet:80',
+      'Host cleared', '  RemoteForward 9000', '  ClearAllForwardings yes'
+    ].join('\n'))
+    const bookmarks = await require('../../app/lib/ssh-config')({ configPath, includeDefaultPaths: false })
+    const tunnels = bookmarks.map(b => [b.title, (b.sshTunnels || []).map(t => [t.sshTunnel, t.sshTunnelRemoteHost, t.sshTunnelRemotePort])])
+    assert.deepEqual(tunnels, [
+      ['open', [
+        ['forwardRemoteToLocal', '127.0.0.1', 9002],
+        ['remoteDynamicForward', '127.0.0.1', 9000], ['remoteDynamicForward', '::1', 9001]
+      ]],
+      ['any', [['remoteDynamicForward', '127.0.0.1', 9000]]],
+      ['limited', []],
+      ['cleared', []]
+    ])
   })
 
   test('imports keepalive intervals with time units only within the Node.js timer range', async () => {
@@ -875,10 +959,7 @@ describe('SSH agent auth', () => {
     t.after(() => agent.kill())
     runCommand('ssh-add', [old.keyPath], { env: agent.env })
     runCommand('ssh-keygen', ['-p', '-P', '', '-N', 'legacy-secret', '-f', old.keyPath])
-    const configPath = path.join(tmpDir, 'legacy-inline-config')
-    fs.writeFileSync(configPath, ['Host target', '  IdentityFile ' + old.keyPath, '  IdentitiesOnly yes'].join('\n'))
-    const [legacy] = require('ssh-config-loader').loadAndConvert({ configPath, includeDefaultPaths: false })
-    assert.equal(legacy.privateKeyPath, undefined)
+    const legacy = legacyInlineBookmark(fs.readFileSync(old.keyPath, 'utf8'))
     fs.unlinkSync(old.keyPath)
     fs.unlinkSync(old.keyPath + '.pub')
     const offered = []
@@ -997,7 +1078,7 @@ describe('SSH agent auth', () => {
   test('reordering configured identity files preserves the first disk candidate', async t => {
     const old = generateKey({ dir: tmpDir, name: 'original' })
     const first = generateKey({ dir: tmpDir, name: 'preferred' })
-    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.js')
+    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.ts')
     const bookmark = savedSshAuthFields({
       authType: 'privateKey', privateKeyPath: old.keyPath, identityFiles: [old.keyPath, first.keyPath]
     }, { identityFiles: [first.keyPath, old.keyPath] }, { editIdentityFiles: true })
@@ -1021,8 +1102,8 @@ describe('SSH agent auth', () => {
       onAuth: ctx => { if (ctx.method === 'publickey' && !ctx.signature) offers.push(ctx.key.data) }
     })
     t.after(() => server.close())
-    const { cliSshAuthFields } = await import('../../client/common/ssh-auth-fields.js')
-    const { fixBookmarkData } = await import('../../client/components/bookmark-form/fix-bookmark-default.js')
+    const { cliSshAuthFields } = await import('../../client/common/ssh-auth-fields.ts')
+    const { fixBookmarkData } = await import('../../client/components/bookmark-form/fix-bookmark-default.ts')
     const options = {
       host: '127.0.0.1',
       port: server.port,
@@ -1046,14 +1127,10 @@ describe('SSH agent auth', () => {
   test('changing a legacy imported path replaces its embedded private key at login', async t => {
     const previous = generateKey({ dir: tmpDir, name: 'old' })
     const selected = generateKey({ dir: tmpDir, name: 'replacement' })
-    const configPath = path.join(tmpDir, 'legacy-config')
-    fs.writeFileSync(configPath, ['Host target', '  IdentityFile ' + previous.keyPath].join('\n'))
-    const [legacy] = require('ssh-config-loader').loadAndConvert({ configPath, includeDefaultPaths: false })
-    assert.equal(legacy.privateKey, previous.privateKey)
-    assert.equal(legacy.identityFiles, undefined)
+    const legacy = legacyInlineBookmark(previous.privateKey)
     const agent = startAgent(previous.keyPath)
     t.after(() => agent.kill())
-    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.js')
+    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.ts')
     const bookmark = savedSshAuthFields(legacy, { ...legacy, privateKeyPath: selected.keyPath })
     const offered = []
     const server = await startServer(selected.publicKey, {
@@ -1086,7 +1163,7 @@ describe('SSH agent auth', () => {
       'Host target', '  IdentitiesOnly yes', '  IdentityFile ' + previous.keyPath, '  CertificateFile ' + certFile
     ].join('\n'))
     const [original] = await require('../../app/lib/ssh-config')({ configPath, includeDefaultPaths: false })
-    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.js')
+    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.ts')
     const edited = savedSshAuthFields(original, { ...original, privateKeyPath: selected.keyPath })
     const offers = []
     const retired = await startServer(previous.publicKey, {
@@ -1184,6 +1261,23 @@ describe('SSH agent auth', () => {
     assert.deepEqual(edge.connectionHoppings.map(h => [h.host, h.username]), [['192.0.2.4', 'bastion'], ['inner', 'relay']])
     assert.deepEqual(bookmarks.find(b => b.title === 'explicit').connectionHoppings.map(h => h.host), ['first', 'inner'])
     assert.equal(bookmarks.some(b => b.title === 'cycle'), false)
+  })
+
+  test('imports hosts from Include paths under the home directory or with native separators', async () => {
+    const sshDir = path.join(os.homedir(), '.ssh')
+    const fragments = path.join(sshDir, 'conf.d')
+    fs.mkdirSync(fragments, { recursive: true })
+    for (const name of ['tilde', 'absolute', 'relative']) {
+      fs.writeFileSync(path.join(fragments, name), 'Host ' + name)
+    }
+    const configPath = path.join(sshDir, 'config')
+    fs.writeFileSync(configPath, [
+      'Include ~/.ssh/conf.d/tilde*',
+      'Include "' + path.join(fragments, 'absolute') + '"',
+      'Include ' + path.join('conf.d', 'relative')
+    ].join('\n'))
+    const bookmarks = await require('../../app/lib/ssh-config')({ configPath, includeDefaultPaths: false })
+    assert.deepEqual(bookmarks.map(b => b.title), ['tilde', 'absolute', 'relative'])
   })
 
   test('an agent-selected public IdentityFile completes a password challenge on the same connection', async t => {
@@ -1377,7 +1471,7 @@ describe('SSH agent auth', () => {
       onAuth: ctx => { if (ctx.method === 'publickey' && !ctx.signature) offers.push(ctx.key.data) }
     })
     t.after(() => server.close())
-    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.js')
+    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.ts')
     const edited = savedSshAuthFields({ privateKeyPath: old.keyPath }, { privateKeyPath: rotated.keyPath })
     const reopened = JSON.parse(JSON.stringify(edited))
     const base = { host: '127.0.0.1', port: server.port, username: USERNAME, enableSsh: false, sshAgent: agent.env.SSH_AUTH_SOCK }
@@ -1674,7 +1768,7 @@ describe('SSH agent auth', () => {
     assert.ok(offered.length)
     assert.ok(offered.every(key => key.equals(parseKey(selected.publicKey).getPublicSSH())))
     offered.length = 0
-    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.js')
+    const { savedSshAuthFields } = await import('../../client/common/ssh-auth-fields.ts')
     const edited = savedSshAuthFields(bookmark, { ...bookmark, privateKeyPath: other.keyPath })
     bastionKeys.length = 0
     const direct = await session({

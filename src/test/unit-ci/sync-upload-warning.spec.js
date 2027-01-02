@@ -1,6 +1,8 @@
+const resolveClientImport = require('../common/resolve-client-import')
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { registerHooks } = require('node:module')
+const resolvePageSettings = require('../common/resolve-page-settings')
 
 // Load the renderer store in Node, replacing the UI, database and IPC boundary.
 async function loadSyncStore () {
@@ -16,18 +18,16 @@ async function loadSyncStore () {
   }
   const hook = registerHooks({
     resolve (name, context, next) {
-      if (context.parentURL?.endsWith('/client/store/sync.js')) {
+      if (/\/client\/store\/sync(-settings)?\.ts$/.test(context.parentURL)) {
         if (stubs[name]) return { url: 'data:text/javascript,' + encodeURIComponent(stubs[name]), shortCircuit: true }
-        if (name.startsWith('../common/') && !name.endsWith('.js')) return next(name + '.js', context)
+        if (name.startsWith('../common/')) return resolveClientImport(name, context, next)
       }
-      return next(name, context)
+      return resolvePageSettings(name, context, next)
     }
   })
   try {
-    const { default: install } = await import('../../client/store/sync.js')
-    class Store {}
-    install(Store)
-    return new Store()
+    const { default: createSyncMethods } = await import('../../client/store/sync.ts')
+    return createSyncMethods()
   } finally {
     hook.deregister()
   }
@@ -36,6 +36,7 @@ async function loadSyncStore () {
 test('automatic uploads reuse one warning per provider and prioritize storage', async t => {
   const warnings = []
   global.window = {
+    et: {},
     pre: { osInfo: () => [] },
     message: { warning: warning => warnings.push(warning) },
     reply: 'ok'

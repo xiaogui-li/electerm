@@ -6,7 +6,6 @@ const net = require('node:net')
 const os = require('node:os')
 const path = require('node:path')
 const { isolatedAppOptions } = require('./common/isolated-app-options')
-const { seedIsolatedData } = require('./common/isolated-data')
 
 test('a protected desktop requires a new login when its document reloads on the same backend', async () => {
   test.setTimeout(90000)
@@ -27,9 +26,6 @@ test('a protected desktop requires a new login when its document reloads on the 
     await page.reload()
     await expect(page.locator('.login-wrap input')).toBeVisible()
     await app.close()
-    // The first config save can restore the single-instance default. Keep
-    // the relaunch isolated even when another desktop is already running.
-    seedIsolatedData(options.env.DATA_PATH)
     app = await launch()
     page = await app.firstWindow()
     const password = page.locator('.login-wrap input')
@@ -51,6 +47,7 @@ test('a protected desktop requires a new login when its document reloads on the 
       await expect(page.evaluate(() => window.pre.runGlobalAsync('listWidgetInstances'))).rejects.toThrow(/auth required/)
       await expect(page.evaluate(() => window.pre.runGlobalAsync('remoteDesktop', 'addresses'))).rejects.toThrow(/auth required/)
       await expect(page.evaluate(() => window.pre.runGlobalAsync('remoteDesktop', 'preferences'))).rejects.toThrow(/auth required/)
+      await expect(page.evaluate(() => window.pre.runGlobalAsync('remoteDesktop', 'hostState'))).rejects.toThrow(/auth required/)
       expect(result.requireAuth).toBe(true)
       const probe = new WebSocket(`ws://127.0.0.1:${result.port}/common/s?token=${result.tokenElecterm}`)
       const [code, reason] = await once(probe, 'close')
@@ -58,11 +55,33 @@ test('a protected desktop requires a new login when its document reloads on the 
       expect(reason.toString()).toBe('auth required')
       return result
     }
-    async function login () {
+    async function login ({ delayTab = false } = {}) {
+      if (delayTab) {
+        await page.evaluate(() => {
+          const invoke = window.pre.runGlobalAsync
+          window.pre.runGlobalAsync = async (name, ...args) => {
+            if (name === 'getInitialTab') {
+              window.pre.runGlobalAsync = invoke
+              await new Promise(resolve => { window.resumeStartup = resolve })
+            }
+            return invoke(name, ...args)
+          }
+        })
+      }
       await password.fill('fixture-password')
       await password.press('Enter')
+      if (delayTab) {
+        await page.waitForFunction(() => !!window.resumeStartup)
+        await expect(password).toHaveCount(0)
+        await expect(page.locator('.login-wrap .app-drag')).toBeVisible()
+        await expect(page.locator('.login-wrap .ant-spin-spinning')).toBeVisible()
+        await page.evaluate(() => window.resumeStartup())
+      }
       await page.waitForFunction(() => window.store?.configLoaded && window.et.wsOpened)
-      await expect.poll(() => page.evaluate(() => window.store.remoteHost.preferences)).toEqual(remote)
+      await expect(page.locator('.login-wrap')).toHaveCount(0)
+      await expect.poll(() => page.evaluate(() => window.store.remoteHost.preferences)).toEqual({
+        ...remote, network: 'lan', customServer: ''
+      })
       const stat = await page.evaluate(dir => window.wsFetch({ action: 'fs', func: 'statCustom', args: [dir] }), home)
       expect(stat.isD).toBe(true)
       expect(await page.evaluate(() => window.pre.runGlobalAsync('listWidgetInstances'))).toBeInstanceOf(Array)
@@ -72,7 +91,7 @@ test('a protected desktop requires a new login when its document reloads on the 
     const original = await expectLocked()
     const pid = await backendPid()
     expect(pid).toBeGreaterThan(0)
-    await login()
+    await login({ delayTab: true })
     // Hold a native common socket outside the renderer so its shutdown proves
     // the backend revoked the previous document, even for the WebSocket route.
     const url = 'ws://127.0.0.1:' + original.port + '/common/s?token=' + original.tokenElecterm
@@ -117,6 +136,7 @@ test('a protected desktop requires a new login when its document reloads on the 
     native?.terminate()
     files?.terminate()
     await app?.close()
-    fs.rmSync(dir, { recursive: true, force: true })
+    // Windows may keep a profile handle open briefly after Electron exits.
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 })

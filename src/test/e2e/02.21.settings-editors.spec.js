@@ -262,6 +262,7 @@ async function checkEditors (labels) {
     const initial = JSON.parse(await editor.inputValue())
     expect(initial.keyword2FA).toBe('otp,test')
     expect(initial).not.toHaveProperty('loginPassword')
+    expect(initial).not.toHaveProperty('allowMultiInstance')
     expect(initial).not.toHaveProperty('customEditorCommand')
     expect(initial).not.toHaveProperty('customEditorAutoOpen')
     expect(initial).not.toHaveProperty('syncSetting')
@@ -274,8 +275,7 @@ async function checkEditors (labels) {
     await editor.fill('{"keyword2FA":"partial","fontSize":16}')
     await expect(panel.getByRole('alert')).toContainText('fontSize')
     expect(await read('keyword2FA')).toBe('otp,test')
-    // Keep the isolated app independently launchable after saving its first config.
-    await editor.fill('{"keyword2FA":"updated","onStartSessions":["bookmark-id"],"allowMultiInstance":true}')
+    await editor.fill('{"keyword2FA":"updated","onStartSessions":["bookmark-id"]}')
     await expect(panel.getByRole('alert')).toHaveCount(0)
     expect(await read('keyword2FA')).toBe('updated')
     expect(await read('onStartSessions')).toEqual(['bookmark-id'])
@@ -416,6 +416,7 @@ async function checkEditors (labels) {
     expect(await reopened.evaluate(() => window.store.config.fontSize)).toBe(22)
     expect(await reopened.evaluate(() => window.store.config.keyword2FA)).toBe('updated')
     await reopened.evaluate(() => window.store.openSetting())
+    await reopened.locator('.preferences-nav button').first().click()
     await expect(reopened.locator('#setting-customEditorAutoOpen')).not.toBeChecked()
     await expect(reopened.locator('#setting-customEditorCommand')).toHaveValue('another-editor')
   } finally {
@@ -423,6 +424,28 @@ async function checkEditors (labels) {
     rmSync(root, { recursive: true, force: true })
   }
 }
+
+test('widening Settings keeps typing in the active list search', async () => {
+  const app = await electron.launch(isolatedAppOptions(test.info().outputPath('profile')))
+  try {
+    const page = await app.firstWindow()
+    await page.waitForFunction(() => window.store?.configLoaded && !window.store.initLoadingData)
+    await page.setViewportSize({ width: 720, height: 844 })
+    await page.waitForFunction(() => window.store.innerWidth === 720)
+    await page.evaluate(() => window.store.handleOpenQuickCommandsSetting())
+    const panel = page.locator('.setting-tabs-quick-commands')
+    const search = panel.locator('.setting-row-left .ant-input-search input').first()
+    await search.fill('search')
+    await expect(panel.locator('#name')).toHaveCount(0)
+    await page.setViewportSize({ width: 1200, height: 844 })
+    await expect(panel.locator('#name')).toBeVisible()
+    await expect(search).toBeFocused()
+    await page.keyboard.type(' again')
+    await expect(search).toHaveValue('search again')
+  } finally {
+    await app.close()
+  }
+})
 
 test('settings split respects pane minimums and remembers each tab across window sizes', async () => {
   const app = await electron.launch(isolatedAppOptions(test.info().outputPath('profile')))

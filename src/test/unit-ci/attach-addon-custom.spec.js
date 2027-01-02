@@ -9,11 +9,11 @@ global.window.store = { triggerResize () {} }
 // hand output to the terminal and read the buffer straight back.
 global.document = global.document || { hidden: true }
 
-const loadModule = () => import('../../client/components/terminal/attach-addon-custom.js')
+const loadModule = () => import('../../client/components/terminal/attach-addon-custom.ts')
 
 async function expectTerminal (t, tab = {}, term = { write (data, done) { done?.() } }) {
   const { default: AttachAddon } = await loadModule()
-  const { StartupQueue } = await import('../../client/components/terminal/startup-queue.js')
+  const { StartupQueue } = await import('../../client/components/terminal/startup-queue.ts')
   const sent = []
   const addon = new AttachAddon(term, { readyState: 1, send: data => sent.push(data) })
   const queue = new StartupQueue({
@@ -42,6 +42,19 @@ test('ConPTY reports leave idle input alone without clearing a history recall', 
   assert.equal(addon._pendingInputUnknown, true)
 })
 
+test('xterm binary mouse reports reach the socket byte for byte', async t => {
+  const { default: AttachAddon } = await loadModule()
+  const term = new (require('@xterm/xterm').Terminal)()
+  const sent = []
+  const socket = Object.assign(new EventTarget(), { readyState: 1, send: data => sent.push(data) })
+  const addon = new AttachAddon(term, socket)
+  t.after(() => { addon.dispose(); term.dispose() })
+  await addon.activate()
+  term._core.coreService.triggerBinaryEvent('\x1b[M \x80\xff')
+  assert.deepEqual(sent, [Uint8Array.of(27, 91, 77, 32, 128, 255)])
+  assert.equal(addon._pendingInputLength, 0)
+})
+
 test('terminal query replies bypass the startup gate while ordinary commands stay buffered', async t => {
   const { Terminal } = require('@xterm/headless')
   const term = new Terminal({ allowProposedApi: true })
@@ -57,6 +70,57 @@ test('terminal query replies bypass the startup gate while ordinary commands sta
   assert.equal(addon._pendingInputLength, 0)
   queue.inputGate.release(addon, addon.sendToServer)
   assert.deepEqual(sent, ['\x1b[1;1R', 'pwd\r'])
+})
+
+test('a move waits for a complete UTF-8 character and a complete ANSI sequence', async t => {
+  const { Terminal } = require('@xterm/headless')
+  const term = new Terminal({ allowProposedApi: true })
+  t.after(() => term.dispose())
+  const { addon } = await expectTerminal(t, {}, term)
+  addon._socket.route = 'terminals'
+  const check = async (data, partial) => {
+    addon.writeToTerminal(data)
+    await new Promise(resolve => addon._drainOutput(resolve))
+    assert.equal(addon.hasPartialOutput(), partial)
+  }
+  await check(Uint8Array.of(0xe4), true)
+  await check(Uint8Array.of(0xb8), true)
+  await check(Uint8Array.of(0xad), false)
+  await check('\x1b[3', true)
+  await check('1mred', false)
+  const line = term.buffer.active.getLine(0)
+  assert.equal(line.translateToString(true), '中red')
+  assert.equal(line.getCell(2).getFgColor(), 1)
+})
+
+test('cursor queries parsed during a move reach the resuming shell exactly once', async t => {
+  const { Terminal } = require('@xterm/headless')
+  for (const cancel of [true, false]) {
+    const term = new Terminal({ allowProposedApi: true })
+    t.after(() => term.dispose())
+    const { addon, sent } = await expectTerminal(t, {}, term)
+    const reports = []
+    term.parent.sendControl = data => reports.push(data)
+    term.onData(addon.sendToServer)
+    addon.writeToTerminal('\x1b[6n')
+    addon._socket.moving = true
+    await new Promise(resolve => addon._drainOutput(resolve))
+    addon.sendToServer('ignored')
+    assert.deepEqual(sent, [])
+    assert.deepEqual(reports, [])
+    if (cancel) {
+      addon._socket.moving = false
+      addon.flushMoveReports()
+      addon.flushMoveReports()
+    } else {
+      const target = await expectTerminal(t)
+      target.addon.term.parent.sendControl = data => reports.push(data)
+      target.addon.restoreMoveInputState(addon.getMoveInputState())
+      target.addon.flushMoveReports()
+      assert.deepEqual(target.sent, [])
+    }
+    assert.deepEqual(reports, ['\x1b[1;1R'])
+  }
 })
 
 test('Expect finds literal text anywhere in a split, colored prompt', async t => {
@@ -741,8 +805,8 @@ test('SSH skips only marked backlog, preserving taps, UTF-8 and large replies im
 })
 
 test('SSH snapshots still trigger automation near the start and across a chunk boundary', async t => {
-  const { createTriggerManager } = await import('../../client/components/terminal/automation/index.js')
-  const { createOutputWatch } = await import('../../client/components/terminal/automation/output-watch.js')
+  const { createTriggerManager } = await import('../../client/components/terminal/automation/index.ts')
+  const { createOutputWatch } = await import('../../client/components/terminal/automation/output-watch.ts')
   const { addon } = await expectTerminal(t)
   const sent = []
   const manager = createTriggerManager({
@@ -834,7 +898,7 @@ test('a rejected write does not block the next prompt', async t => {
 })
 
 test('PowerShell ignores a prompt queued before the interrupt', async t => {
-  const { CommandTrackerAddon } = await import('../../client/components/terminal/command-tracker-addon.js')
+  const { CommandTrackerAddon } = await import('../../client/components/terminal/command-tracker-addon.ts')
   const term = new (require('@xterm/xterm').Terminal)()
   t.after(() => term.dispose())
   const { addon, sent } = await expectTerminal(t, {}, term)
@@ -858,7 +922,7 @@ test('PowerShell ignores a prompt queued before the interrupt', async t => {
 })
 
 test('PowerShell type-ahead after a flood waits for its own prompt and can be cancelled', async t => {
-  const { CommandTrackerAddon } = await import('../../client/components/terminal/command-tracker-addon.js')
+  const { CommandTrackerAddon } = await import('../../client/components/terminal/command-tracker-addon.ts')
   const { addon, sent } = await expectTerminal(t)
   const tracker = new CommandTrackerAddon()
   tracker.powerShellVersion = '5.1'
@@ -876,10 +940,12 @@ test('PowerShell type-ahead after a flood waits for its own prompt and can be ca
     addon.sendToServer('ho ok\r')
   }
   interrupt()
+  assert.equal(addon.canSuspendForMove(), false)
   addon.sendToServer('\x1b[1;1R')
   assert.deepEqual(sent.splice(0), ['\x03', '\x1b[1;1R'])
   tracker._handleOsc633('A')
   assert.deepEqual(sent.splice(0), ['ec', 'ho ok\r'])
+  assert.equal(addon.canSuspendForMove(), true)
 
   // The first prompt may have rendered between two rapid interrupts.
   await nextTurn()
@@ -903,8 +969,10 @@ test('PowerShell type-ahead after a flood waits for its own prompt and can be ca
   assert.deepEqual(sent.splice(0), ['next\r'])
 
   interrupt()
+  assert.equal(addon.canSuspendForMove(), false)
   t.mock.timers.tick(300)
   assert.deepEqual(sent.splice(0), ['\x03', 'ec', 'ho ok\r'])
+  assert.equal(addon.canSuspendForMove(), true)
 
   interrupt()
   addon.socket.port = {}
@@ -945,7 +1013,7 @@ test('drain waits for queued writes and exit sends the final coalesced text', as
 test('a drain inside an OSC title does not highlight its continuation as screen text', async t => {
   const { Terminal } = require('@xterm/xterm')
   const { default: AttachAddon } = await loadModule()
-  const { KeywordHighlighterAddon } = await import('../../client/components/terminal/highlight-addon.js')
+  const { KeywordHighlighterAddon } = await import('../../client/components/terminal/highlight-addon.ts')
   const term = new Terminal()
   term.loadAddon(new KeywordHighlighterAddon([{ keyword: 'server' }], undefined, true))
   const addon = new AttachAddon(term, {})
@@ -976,6 +1044,90 @@ test('resizing with a pending drain preserves the acknowledgement and following 
   term.resize(term.cols + 1, term.rows)
   assert.equal(parsed.mock.callCount(), 1)
   assert.equal(term.buffer.active.getLine(0).translateToString(true), 'beforeafter')
+})
+
+test('moving waits for the last byte of a multibyte character without flushing the decoder', async t => {
+  for (const [encoding, bytes] of [
+    ['utf-16le', [0x41, 0]],
+    ['utf-16le', [0x3d, 0xd8, 0, 0xde]],
+    ['utf-16be', [0xd8, 0x3d, 0xde, 0]],
+    ['gbk', [0xd6, 0xd0]],
+    ['gb18030', [0x81, 0x30, 0x81, 0x30]],
+    ['big5', [0xa4, 0xa4]],
+    ['shift-jis', [0x82, 0xa0]],
+    ['euc-jp', [0xa4, 0xa2]],
+    ['euc-kr', [0xb0, 0xa1]]
+  ]) {
+    const { addon, written } = await makeAddon()
+    t.after(() => addon.dispose())
+    addon._socket.route = 'terminals'
+    addon.decoder = new TextDecoder(encoding)
+    const data = Uint8Array.from(bytes)
+    for (let i = 0; i < data.length; i++) {
+      addon.onMsg({ data: data.subarray(i, i + 1) })
+      assert.equal(addon.hasPartialOutput(), i < data.length - 1, encoding + ' byte ' + i)
+    }
+    addon.onMsg({ data })
+    assert.equal(addon.hasPartialOutput(), false)
+    assert.equal(written.join(''), new TextDecoder(encoding).decode(data).repeat(2))
+  }
+})
+
+test('an ANSI prompt in ISO-2022-JP leaves a drained terminal ready to move', async t => {
+  const { Terminal } = require('@xterm/headless')
+  const term = new Terminal({ allowProposedApi: true })
+  t.after(() => term.dispose())
+  const { addon } = await expectTerminal(t, {}, term)
+  addon._socket.route = 'terminals'
+  addon.decoder = new TextDecoder('iso-2022-jp')
+  addon.onMsg({ data: Buffer.from('\x1b[31mred\x1b[0m $ ') })
+  addon.onMsg({ data: Buffer.from('plain ASCII') })
+  await new Promise(resolve => addon._drainOutput(resolve))
+  assert.equal(addon.canSuspendForMove(), true)
+})
+
+test('only valid ISO-2022-JP designations change the shift state across packets', async t => {
+  const { addon } = await makeAddon()
+  t.after(() => addon.dispose())
+  addon._socket.route = 'terminals'
+  addon.decoder = new TextDecoder('iso-2022-jp')
+  const check = (part, ready) => {
+    addon.onMsg({ data: Buffer.from(part) })
+    assert.equal(addon.canSuspendForMove(), ready, JSON.stringify(part))
+  }
+  check('\x1b', false)
+  check('[0m', true)
+  check('\x1b(', false)
+  check('0', true)
+  check('\x1b$', false)
+  check('A', true)
+  for (const shift of ['(I', '(J', '$@', '$B']) {
+    check('\x1b', false)
+    check(shift[0], false)
+    check(shift[1] + '\x1b[0m', false)
+    check('\x1b', false)
+    check('[31m', false)
+    check('\x1b(B\x1b[0m', true)
+  }
+})
+
+test('an ISO-2022-JP shift blocks moves until an ASCII reset or a decoder change', async t => {
+  const { addon, written } = await makeAddon()
+  t.after(() => addon.dispose())
+  addon._socket.route = 'terminals'
+  addon.decoder = new TextDecoder('iso-2022-jp')
+  for (const part of ['\x1b$B', '$"', '\x1b', '(']) {
+    addon.onMsg({ data: Buffer.from(part) })
+    assert.equal(addon.hasPartialOutput(), true)
+  }
+  addon.onMsg({ data: Buffer.from('BA') })
+  assert.equal(addon.hasPartialOutput(), false)
+  assert.equal(written.join(''), 'あA')
+  addon.onMsg({ data: Buffer.from('\x1b$B') })
+  assert.equal(addon.hasPartialOutput(), true)
+  addon.decoder = new TextDecoder('windows-1250')
+  addon.onMsg({ data: Buffer.from('B') })
+  assert.equal(addon.hasPartialOutput(), false)
 })
 
 test('serial encoding replies separate in-flight bytes from newly encoded output', async () => {
@@ -1246,117 +1398,6 @@ describe('output suppression', () => {
     })
     assert.equal(called, false)
   })
-
-  // The keepalive heartbeat writes '\n' into the pty every few seconds and
-  // the shell answers with a fresh prompt that carries its shell integration
-  // report. The window that hides the heartbeat must swallow the whole
-  // redraw - the echoed newline, the report and the prompt text. Writing
-  // any part of it puts a second prompt on the screen: that is the
-  // "keepalive adds a line every few seconds" artefact.
-  test('the keepalive window swallows the whole prompt redraw', async () => {
-    const { addon, written } = await makeAddon()
-    const esc = String.fromCharCode(27)
-    const bel = String.fromCharCode(7)
-    addon._socket = { readyState: 1, send: () => {} }
-    addon._lineHasUnsubmittedInput = () => false
-    addon._lastDataTime = Date.now() - 10000
-    addon._lastInputTime = Date.now() - 10000
-    addon._keepaliveInterval = 3000
-    addon._checkKeepalive()
-
-    // exactly what bash answers with, captured from a real bash in a real
-    // pty: the echoed newline, the report and the prompt text
-    addon.writeToTerminal('\r\n' + esc + ']633;P;Cwd=/root' + bel + esc + ']633;A' + bel + '[root@host:~]# ')
-    await new Promise(resolve => setTimeout(resolve, 50))
-
-    assert.equal(written.join(''), '', 'nothing of the redraw reaches the terminal')
-    assert.equal(addon.outputSuppressed, false, 'the window closes once the redraw is over')
-  })
-
-  // The report and the prompt text are two separate writes from the shell,
-  // so they can land in two chunks. The window must stay open until the
-  // prompt text has been swallowed too.
-  test('the keepalive window waits for the prompt text when the report arrives alone', async () => {
-    const { addon, written } = await makeAddon()
-    const esc = String.fromCharCode(27)
-    const bel = String.fromCharCode(7)
-    addon._socket = { readyState: 1, send: () => {} }
-    addon._lineHasUnsubmittedInput = () => false
-    addon._lastDataTime = Date.now() - 10000
-    addon._lastInputTime = Date.now() - 10000
-    addon._keepaliveInterval = 3000
-    addon._checkKeepalive()
-
-    addon.writeToTerminal('\r\n' + esc + ']633;P;Cwd=/root' + bel + esc + ']633;A' + bel)
-    await new Promise(resolve => setTimeout(resolve, 10))
-    assert.equal(addon.outputSuppressed, true, 'the prompt text may still be on its way')
-
-    addon.writeToTerminal('[root@host:~]# ')
-    await new Promise(resolve => setTimeout(resolve, 400))
-
-    assert.equal(written.join(''), '', 'the prompt text is swallowed as well')
-    assert.equal(addon.outputSuppressed, false, 'and the window ends afterwards')
-  })
-
-  // A slow server can split the heartbeat redraw across chunks with a gap
-  // longer than the old 150ms quiet window; 300ms keeps the window open
-  // until the delayed prompt text arrives, while the 500ms hard cap still
-  // bounds the window.
-  test('the silent window stays open through 200ms of quiet and closes before 500ms', async () => {
-    const { addon, written } = await makeAddon()
-    const esc = String.fromCharCode(27)
-    const bel = String.fromCharCode(7)
-    addon._socket = { readyState: 1, send: () => {} }
-    addon._lineHasUnsubmittedInput = () => false
-    addon._lastDataTime = Date.now() - 10000
-    addon._lastInputTime = Date.now() - 10000
-    addon._keepaliveInterval = 3000
-    addon._checkKeepalive()
-
-    addon.writeToTerminal('\r\n' + esc + ']633;P;Cwd=/root' + bel + esc + ']633;A' + bel)
-    await new Promise(resolve => setTimeout(resolve, 200))
-    assert.equal(addon.outputSuppressed, true, 'still open after 200ms of quiet')
-
-    await new Promise(resolve => setTimeout(resolve, 200))
-    assert.equal(addon.outputSuppressed, false, 'closed after the 300ms quiet window')
-    assert.equal(written.join(''), '', 'nothing from the redraw reaches the terminal')
-  })
-
-  // The window must not swallow what comes after it - the command the user
-  // typed right after the heartbeat has to reach the screen.
-  test('output that arrives after the heartbeat window is written through', async () => {
-    const { addon, written } = await makeAddon()
-    const esc = String.fromCharCode(27)
-    const bel = String.fromCharCode(7)
-    addon._socket = { readyState: 1, send: () => {} }
-    addon._lineHasUnsubmittedInput = () => false
-    addon._lastDataTime = Date.now() - 10000
-    addon._lastInputTime = Date.now() - 10000
-    addon._keepaliveInterval = 3000
-    addon._checkKeepalive()
-
-    addon.writeToTerminal('\r\n' + esc + ']633;P;Cwd=/root' + bel + esc + ']633;A' + bel + '[root@host:~]# ')
-    addon.writeToTerminal('ls\r\nfile1\r\n')
-    await new Promise(resolve => setTimeout(resolve, 50))
-
-    assert.ok(written.join('').includes('file1'), 'the command output reaches the terminal')
-  })
-
-  // The injection window is the opposite case: the echoed command is
-  // swallowed, so the screen is left sitting on the injection line and the
-  // report has to start on a line of its own.
-  test('the injection window still starts the report on its own line', async () => {
-    const { addon, written } = await makeAddon()
-    const esc = String.fromCharCode(27)
-    const bel = String.fromCharCode(7)
-    addon.startOutputSuppression(3000, () => {}, true)
-    addon.writeToTerminal('echo $SHELL\r')
-    await new Promise(resolve => setTimeout(resolve, 10))
-    addon.writeToTerminal(esc + ']633;P;Cwd=/root' + bel)
-    await new Promise(resolve => setTimeout(resolve, 50))
-
-    assert.ok(written.join('').startsWith('\r\n'), 'the report starts on a line of its own')
-  })
 })
 
 describe('waitForOutputIdle', () => {
@@ -1452,46 +1493,83 @@ describe('session keepalive', () => {
     }
   })
 
+  test('a moved session never submits pending input or an authentication prompt on keepalive', async () => {
+    for (const prepare of [
+      addon => addon.sendToServer('not submitted'),
+      addon => { addon._passwordPromptDetected = true },
+      addon => { addon._lastOutputLine = 'Verification code: ' }
+    ]) {
+      const { addon: source } = await makeKeepaliveAddon()
+      const { addon, sent } = await makeKeepaliveAddon()
+      try {
+        prepare(source)
+        addon.restoreMoveInputState(source.getMoveInputState())
+        addon._recordLineBaseline()
+        goIdle(addon)
+        addon._checkKeepalive()
+        assert.deepEqual(sent, [])
+      } finally {
+        source.dispose()
+        addon.dispose()
+      }
+    }
+  })
+
+  test('keepalive recognizes authentication prompts split across a move', async () => {
+    for (const [prefix, rest] of [['Pass', 'word: '], ['Verification ', 'code:\r\n']]) {
+      const { addon: source } = await makeKeepaliveAddon({ line: prefix })
+      const { addon, sent } = await makeKeepaliveAddon({ line: (prefix + rest).trimEnd() })
+      try {
+        source.writeToTerminal(prefix)
+        addon.restoreMoveInputState(source.getMoveInputState())
+        addon.writeToTerminal(rest)
+        goIdle(addon)
+        addon._checkKeepalive()
+        assert.deepEqual(sent, [])
+        assert.ok(addon._isAuthPrompt())
+      } finally {
+        source.dispose()
+        addon.dispose()
+      }
+    }
+  })
+
+  test('delayed echo of history recall after moving is not mistaken for an idle prompt', async () => {
+    const { addon: source } = await makeKeepaliveAddon({ line: '$ ' })
+    const { addon, sent, state } = await makeKeepaliveAddon()
+    try {
+      source.writeToTerminal('$ ')
+      source.sendToServer('\x1b[A')
+      addon.restoreMoveInputState(source.getMoveInputState())
+      state.text = '$ echo recalled'
+      addon.writeToTerminal('echo recalled')
+      goIdle(addon)
+      addon._checkKeepalive()
+      assert.deepEqual(sent, [])
+    } finally {
+      source.dispose()
+      addon.dispose()
+    }
+  })
+
+  test('rejected input during a cancelled move does not clear the hidden line', async t => {
+    const { addon, sent } = await expectTerminal(t)
+    addon.sendToServer('hidden')
+    addon._socket.moving = true
+    addon.sendToServer('\x03')
+    addon._sendData('\r')
+    addon._socket.moving = false
+    goIdle(addon)
+    addon._checkKeepalive()
+    assert.deepEqual(sent, ['hidden'])
+  })
+
   test('an idle session sends a keepalive frame over the socket', async () => {
     const { addon, sent } = await makeKeepaliveAddon()
     try {
       goIdle(addon)
       addon._checkKeepalive()
       assert.deepEqual(sent, [JSON.stringify({ action: 'keepalive' })])
-    } finally {
-      addon.dispose()
-    }
-  })
-
-  test('the heartbeat interval comes from config and defaults to 60s', async () => {
-    const { default: AttachAddonCustom } = await loadModule()
-    const { term } = makeTerm()
-    const socket = { readyState: 1, send: () => {} }
-    const configured = new AttachAddonCustom(term, socket, false, 15000)
-    const fallback = new AttachAddonCustom(term, socket, false, 0)
-    try {
-      assert.equal(configured._keepaliveInterval, 15000)
-      assert.equal(fallback._keepaliveInterval, 60000, 'invalid values fall back to 60s')
-    } finally {
-      configured.dispose()
-      fallback.dispose()
-    }
-  })
-
-  test('setKeepaliveInterval updates the live timer and ignores invalid values', async () => {
-    const { addon } = await makeKeepaliveAddon()
-    try {
-      addon.setKeepalive(true)
-      const timer = addon._keepaliveTimer
-      addon.setKeepaliveInterval(15000)
-      assert.equal(addon._keepaliveInterval, 15000)
-      assert.notEqual(addon._keepaliveTimer, timer, 'the active timer is restarted')
-      addon.setKeepaliveInterval(0)
-      assert.equal(addon._keepaliveInterval, 15000, 'invalid values are ignored')
-      addon.setKeepalive(false)
-      addon.setKeepaliveInterval(30000)
-      assert.equal(addon._keepaliveInterval, 30000)
-      assert.equal(addon._keepaliveTimer, null, 'a disabled heartbeat stays disabled')
     } finally {
       addon.dispose()
     }
@@ -1507,21 +1585,6 @@ describe('session keepalive', () => {
       term.parent.invalidateImagePaste = null
       addon._checkKeepalive()
       assert.deepEqual(sent, [JSON.stringify({ action: 'keepalive' })])
-    } finally {
-      addon.dispose()
-    }
-  })
-
-  // The heartbeat window has to be the silent kind: the shell redraws its
-  // prompt after the heartbeat woke it up, and that redraw must not reach
-  // the screen at all.
-  test('an idle session opens a silent output window', async () => {
-    const { addon } = await makeKeepaliveAddon()
-    try {
-      goIdle(addon)
-      addon._checkKeepalive()
-      assert.equal(addon.outputSuppressed, true)
-      assert.equal(addon._suppressSilent, true)
     } finally {
       addon.dispose()
     }
@@ -1658,6 +1721,32 @@ describe('session keepalive', () => {
     }
   })
 
+  test('keepalive resumes after a moved full-screen app exits unless input is pending', async t => {
+    const { Terminal } = require('@xterm/headless')
+    const fullScreen = async () => {
+      const term = new Terminal({ allowProposedApi: true })
+      t.after(() => term.dispose())
+      const result = await expectTerminal(t, {}, term)
+      result.addon.writeToTerminal('\x1b[?1049hRunning')
+      await new Promise(resolve => result.addon._drainOutput(resolve))
+      return result
+    }
+    for (const input of ['', 'hidden', '\x1b[A']) {
+      const { addon: source } = await fullScreen()
+      if (input) source.sendToServer(input)
+      const { addon, sent } = await fullScreen()
+      addon.restoreMoveInputState(source.getMoveInputState())
+      goIdle(addon)
+      addon._checkKeepalive()
+      assert.deepEqual(sent, [])
+      addon.writeToTerminal('\x1b[?1049l\r\n$ ')
+      await new Promise(resolve => addon._drainOutput(resolve))
+      goIdle(addon)
+      addon._checkKeepalive()
+      assert.deepEqual(sent.map(frame => JSON.parse(frame)), input ? [] : [{ action: 'keepalive' }])
+    }
+  })
+
   test('no keepalive while a password prompt is waiting', async () => {
     const { addon, sent } = await makeKeepaliveAddon({ line: 'Password: ' })
     try {
@@ -1676,8 +1765,7 @@ describe('session keepalive', () => {
     const forwarded = []
     addon._sendData = (data) => forwarded.push(data)
     try {
-      // Mouse report in the default (X10) encoding, which xterm delivers
-      // through terminal.onBinary as a Uint8Array.
+      // The onBinary adapter forwards X10 mouse reports as byte arrays.
       const report = new Uint8Array([27, 91, 77, 32, 33, 33])
       assert.doesNotThrow(() => addon.sendToServer(report))
       assert.equal(forwarded.length, 1, 'the report must still reach the socket')
