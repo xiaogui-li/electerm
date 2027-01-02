@@ -743,7 +743,7 @@ jobs:
           WORKFLOW_NAME: build-all
           KEEP_FILE: '1'
         run: |
-          node src/build/bin/build-linux-arm
+          node src/build/bin/build-linux-arm armv7l
           node src/build/bin/build-linux-arm-legacy
       - name: 上传产物到 Release
         if: ${{ inputs.upload }}
